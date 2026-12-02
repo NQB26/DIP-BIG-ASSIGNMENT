@@ -87,6 +87,10 @@ pre{background:var(--panel2);padding:10px;border-radius:8px;overflow:auto;max-he
 .review .btn.FP.on{background:var(--bad);border-color:var(--bad);color:#fff}
 .note{font-size:12px;color:var(--muted)}
 .warn{color:var(--warn)}
+
+[hidden]{display:none!important} body{font-size:14px} main{max-width:1580px;padding:22px 28px} header{padding:16px 28px} h1{font-size:19px} .card{padding:18px;border-radius:15px} .setup{margin-bottom:18px} .sectionhead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px} .sectionhead h2{font-size:23px;text-transform:none;color:var(--text);letter-spacing:-.5px;margin:4px 0} .sectionhead p{color:var(--muted);margin:4px 0 16px} .eyebrow{font-size:11px;font-weight:750;letter-spacing:1.4px;color:var(--accent)} .source-tabs{display:inline-flex;border:1px solid var(--line);padding:4px;background:var(--panel2);border-radius:10px;gap:4px;margin-bottom:12px} .source-tabs button{border:0;background:transparent;border-radius:7px;padding:9px 16px;cursor:pointer} .source-tabs button[aria-pressed=true]{background:var(--panel);box-shadow:var(--shadow);color:var(--accent);font-weight:700} .setup-grid{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:18px} .setup label{display:block;font-weight:600;margin:9px 0 5px} .setup input:not([type=checkbox]),.setup select{width:100%;max-width:none;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0} .setup input[type=file]{font-size:12px} .setup .check{display:flex;align-items:center;gap:8px;font-weight:500} .advanced{border-top:1px solid var(--line);padding-top:12px} .actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px} .actions .btn{padding:10px 18px;font-weight:650} .danger{color:var(--bad)} button:disabled{opacity:.45;cursor:not-allowed} #demoMsg{font-size:13px;color:var(--muted);white-space:pre-line;flex:1;min-width:180px} #demoMsg.error{color:var(--bad)} .grid{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)} .list{max-height:580px} .kpi .val{font-size:28px} a.btn{text-decoration:none;color:var(--text)} .live{border-radius:11px} @media(max-width:1000px){.grid,.setup-grid{grid-template-columns:1fr}main{padding:12px}header{padding:12px}.sectionhead h2{font-size:20px}}
+
+.zone-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(230px,1fr);gap:16px;margin-top:12px}.zone-stage{background:#10151e;border-radius:10px;overflow:hidden;min-height:140px;display:grid;place-items:center}.zone-stage canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair}.zone-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.zone-toolbar input{max-width:110px}.zone-side label{display:block;margin-top:8px;font-weight:600}.zone-side input,.zone-side select{display:block;width:100%;max-width:none;margin:4px 0 8px;padding:7px;border:1px solid var(--line);background:var(--panel2);border-radius:7px}.zone-item{display:flex;align-items:center;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;margin:6px 0;overflow-wrap:anywhere}.zone-item[aria-current=true]{border-color:var(--accent);background:var(--panel2)}.zone-item button:first-of-type{flex:1;text-align:left}.zone-item .btn{font-size:12px}.zone-panel{margin-bottom:18px}.zone-panel #zoneMsg{white-space:pre-line}.zone-panel #zoneMsg.error{color:var(--bad)}@media(max-width:850px){.zone-layout{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -102,15 +106,36 @@ pre{background:var(--panel2);padding:10px;border-radius:8px;overflow:auto;max-he
 </header>
 
 <main>
+  <section class="card setup" aria-label="Điều khiển demo">
+    <div class="sectionhead"><div><div class="eyebrow">PHÒNG THÍ NGHIỆM / LIVE DEMO</div><h2>Thiết lập phiên giám sát</h2><p>Chọn nguồn hình ảnh, cấu hình luật và bắt đầu ngay trên dashboard.</p></div><span id="demoState" class="pill">Sẵn sàng</span></div>
+    <form id="demoForm">
+      <div class="source-tabs" role="group" aria-label="Nguồn video"><button type="button" id="modeVideo" aria-pressed="true">▣ Video có sẵn</button><button type="button" id="modeCamera" aria-pressed="false">◉ Camera USB</button></div>
+      <div class="setup-grid">
+        <div id="videoFields"><label for="videoFile">Chọn video trên máy</label><input id="videoFile" type="file" accept="video/*,.mkv,.avi,.wmv"><label for="videoPath">Hoặc đường dẫn video trên máy chạy server</label><input id="videoPath" list="videoOptions" placeholder="data/zone_test.mp4"><datalist id="videoOptions"></datalist></div>
+        <div id="cameraFields" hidden><label for="camera">Camera index</label><input type="number" id="camera" value="1" min="0" max="20"><p class="note">Thử 1 hoặc 2 cho camera ngoài; 0 thường là camera laptop. Đóng ứng dụng đang dùng camera trước.</p></div>
+        <div><label for="profile">Chế độ nhận diện</label><select id="profile"><option value="all">R1 + R2 + R3 (pose)</option><option value="r1">R1 · Áo blouse</option><option value="r2">R2 · Vùng hạn chế</option><option value="r3">R3 · Nghi sử dụng điện thoại (pose)</option><option value="tracking">Chỉ phát hiện &amp; tracking</option><option value="original">Cấu hình rules.yaml gốc</option></select><label for="device">Thiết bị xử lý</label><select id="device"><option value="cpu">CPU · tương thích</option><option value="0">GPU NVIDIA · CUDA 0</option></select></div>
+        <div><label for="zones">Cấu hình vùng</label><input id="zones" list="zoneProfiles" value="configs/zones.yaml"><datalist id="zoneProfiles"><option value="configs/zones.yaml"></option></datalist><button type="button" class="btn" id="zoneOpen" style="margin-top:8px">✎ Vẽ vùng giám sát</button><p class="note">Vẽ trực tiếp trên ảnh nguồn. R2 cần vùng <code>restricted</code>; R1/R3 cần <code>general</code>.</p></div>
+      </div>
+      <details class="advanced"><summary>Cấu hình nâng cao · model, tốc độ và lưu kết quả</summary><div class="setup-grid"><div><label for="weights">Model COCO (person/phone)</label><input id="weights" value="yolo11n.pt"><label for="coat">Model áo blouse</label><input id="coat" value="models/labcoat_best.pt"><label for="pose">Model pose</label><input id="pose" value="yolo11n-pose.pt"></div><div><label for="imgsz">Kích thước inference</label><select id="imgsz"><option>320</option><option>416</option><option selected>512</option><option>640</option></select><label for="stride">Xử lý mỗi N frame</label><select id="stride"><option>1</option><option>2</option><option>3</option><option>4</option></select><p class="note">Bỏ frame giúp giảm tải nhưng có thể ảnh hưởng tracking và luật thời gian.</p></div><div><label class="check"><input type="checkbox" id="saveVideo" checked> Lưu video đã xử lý</label><label class="check"><input type="checkbox" id="realtime" checked> Video không chạy nhanh hơn tốc độ gốc</label><p class="note" id="modelNote"></p></div></div></details>
+      <div class="actions"><button class="btn primary" id="startBtn" type="submit">▶ Bắt đầu demo</button><button class="btn danger" id="stopBtn" type="button" disabled>■ Dừng demo</button><button class="btn" id="followBtn" type="button" hidden>Về phiên demo</button><span id="demoMsg" role="status" aria-live="polite"></span></div>
+    </form>
+  </section>
+
+  <section class="card zone-panel" id="zonePanel" hidden aria-label="Vẽ vùng giám sát">
+    <div class="sectionhead"><div><div class="eyebrow">ZONE EDITOR / HIỆU CHỈNH</div><h2>Vẽ vùng giới hạn</h2><p>Lấy khung hình nguồn, bấm lần lượt quanh biên vùng. Kéo đỉnh để chỉnh; lưu trước khi chạy.</p></div><button class="btn" id="zoneClose" type="button">Đóng</button></div>
+    <div class="zone-toolbar"><label id="zoneTimeLabel" for="zoneSeconds">Thời điểm video (giây)</label><input id="zoneSeconds" type="number" value="0" min="0" max="86400" step="0.1"><button class="btn" id="zonePreview" type="button">Lấy ảnh nguồn</button><button class="btn" id="zoneImport" type="button">Nạp vùng từ YAML đang chọn</button><span class="note" id="zoneImageInfo"></span></div>
+    <div class="zone-layout"><div><div class="zone-stage"><span id="zonePlaceholder" class="note" style="color:#cbd5e1;padding:24px">Lấy ảnh nguồn để bắt đầu vẽ.</span><canvas id="zoneCanvas" hidden aria-label="Ảnh nguồn và polygon"></canvas></div><div class="zone-toolbar"><span class="sw" style="background:#22c55e"></span>General · R1/R3 <span class="sw" style="background:#f97316"></span>Restricted · R2</div></div>
+    <div class="zone-side"><label for="zoneType">Loại vùng</label><select id="zoneType"><option value="restricted">Vùng cấm (R2)</option><option value="general">Vùng giám sát (R1/R3)</option></select><label for="zoneId">ID vùng (duy nhất)</label><input id="zoneId" maxlength="48" placeholder="restricted_1"><label for="zoneName">Tên hiển thị (tùy chọn)</label><input id="zoneName" maxlength="80" placeholder="Khu vực thiết bị"><div class="zone-toolbar"><button class="btn primary" type="button" id="zoneNew">+ Vùng mới</button><button class="btn" type="button" id="zoneUndo">Lùi 1 đỉnh</button><button class="btn" type="button" id="zoneFinish">Hoàn tất vùng</button><button class="btn" type="button" id="zoneCancel">Hủy bản vẽ</button></div><p class="note" id="zoneCount">0 đỉnh</p><div id="zoneList"></div><div class="zone-toolbar"><button class="btn primary" type="button" id="zoneSave">Lưu và sử dụng vùng</button></div><p class="note" id="zoneMsg" role="status" aria-live="polite"></p></div></div>
+  </section>
   <section class="kpis" id="kpis"></section>
 
   <div class="grid">
     <div style="display:grid;gap:16px">
       <section class="card">
-        <h2>Camera / pipeline</h2>
+        <h2>Hình ảnh giám sát</h2>
         <div class="live">
           <img id="live" alt="Khung hình trực tiếp từ pipeline" hidden>
-          <div class="ph" id="livePh">Chưa có khung hình. Hãy chạy <code>pipeline/runner.py</code> với thư mục <code>--out</code> nằm trong thư mục runs.</div>
+          <div class="ph" id="livePh">Chưa có hình ảnh. Chọn nguồn và nhấn Bắt đầu demo ở phía trên.</div>
         </div>
         <div class="bar"><i id="prog"></i></div>
         <div class="metrics" id="metrics"></div>
@@ -138,7 +163,7 @@ pre{background:var(--panel2);padding:10px;border-radius:8px;overflow:auto;max-he
 
 <script>
 "use strict";
-const RULE_LABEL = {R1:"Không mặc áo blouse", R2:"Vào vùng hạn chế", R3:"Dùng điện thoại"};
+const RULE_LABEL = {R1:"Không mặc áo blouse", R2:"Vào vùng hạn chế", R3:"Nghi sử dụng điện thoại"};
 const SEV_LABEL = {high:"Cao", medium:"Trung bình", low:"Thấp"};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -151,7 +176,7 @@ if (params.get("run")) S.run = params.get("run");
 function runQ(){ return S.run ? "?run="+encodeURIComponent(S.run) : ""; }
 function evUrl(rel){ return rel ? "/evidence/"+encodeURIComponent(S.data.run)+"/"+rel.split("/").map(encodeURIComponent).join("/") : null; }
 
-async function api(url, opt){ const r = await fetch(url, opt); if(!r.ok) throw new Error(r.status); return r.json(); }
+async function api(url, opt){ const r = await fetch(url, opt); const d=await r.json(); if(!r.ok) throw new Error(d.error || r.status); return d; }
 
 async function loadRuns(){
   try{
@@ -166,7 +191,7 @@ async function loadRuns(){
 
 async function refresh(){
   try{
-    S.data = await api("/api/state"+runQ());
+    const requested=S.run; const d=await api("/api/state"+runQ()); if(requested!==S.run)return; S.data=d;
     render();
   }catch(e){
     $("pillText").textContent = "Mất kết nối dashboard"; $("pill").className = "pill err";
@@ -175,7 +200,7 @@ async function refresh(){
 
 function render(){
   const d = S.data; if(!d) return;
-  renderStatus(d); renderKpis(d); renderTimeline(d); renderChips(d); renderList(d);
+  renderStatus(d); renderKpis(d); renderTimeline(d); if(document.activeElement!==$("q")) renderChips(d); renderList(d);
   $("csvBtn").href = "/api/export.csv"+runQ();
   const v = (d.extra_videos||[])[0];
   $("vidBtn").style.display = v ? "" : "none";
@@ -187,24 +212,17 @@ function renderStatus(d){
   const st = d.status, pill = $("pill");
   const state = st ? st.state : null;
   pill.className = "pill" + (state==="running" ? " run" : state==="error" ? " err" : "");
-  $("pillText").textContent = !d.run ? "Chưa có dữ liệu" : state==="running" ? "Đang chạy" : state==="finished" ? "Đã xử lý xong" : state==="error" ? "Lỗi pipeline" : "Chỉ có log sự kiện";
-  const img = $("live");
-  if (d.has_live){
-    img.hidden = false; $("livePh").style.display = "none";
-    if (!img.dataset.busy){ img.dataset.busy = "1";
-      const n = new Image(); n.onload = n.onerror = () => { delete img.dataset.busy; };
-      n.onload = () => { img.src = n.src; delete img.dataset.busy; };
-      n.src = "/live.jpg"+runQ()+(S.run?"&":"?")+"ts="+Date.now(); }
-  } else { img.hidden = true; $("livePh").style.display = ""; }
+  $("pillText").textContent = !d.run ? "Chưa có dữ liệu" : state==="running" ? "Đang chạy" : state==="starting" ? "Đang tải mô hình" : state==="stopped" ? "Đã dừng" : state==="finished" ? "Đã xử lý xong" : state==="error" ? "Lỗi pipeline" : "Chỉ có log sự kiện";
+  renderLive(d);
   const m = $("metrics");
   if (!st){ m.innerHTML = "<span>Không có status.json (log từ test_tracker.py?)</span>"; $("prog").style.width="0"; return; }
   const lat = st.latency && st.latency.total ? st.latency.total : null;
   const det = st.latency && st.latency.detect ? st.latency.detect : null;
   m.innerHTML = [
     `Nguồn <b>${esc(st.source)}</b>`,
-    `Khung hình <b>${st.frame_id}</b>${st.total_frames?" / "+st.total_frames:""}`,
+    `Khung hình <b>${st.frame_id ?? 0}</b>${st.total_frames?" / "+st.total_frames:""}`,
     `Thời gian video <b>${fmtT(st.video_time_sec)}</b>`,
-    `FPS <b>${st.fps}</b> (TB ${st.fps_avg})`,
+    `FPS <b>${st.fps ?? "–"}</b> (TB ${st.fps_avg ?? "–"})`,
     lat ? `Độ trễ/khung p50 <b>${lat.p50_ms} ms</b>, p95 <b>${lat.p95_ms} ms</b>` : "",
     det ? `Detect p50 <b>${det.p50_ms} ms</b>` : "",
     st.evidence ? `Clip: <b>${st.evidence.clips_ready}</b> xong, ${st.evidence.clips_dropped} bỏ, ${st.evidence.clips_failed} lỗi` : "",
@@ -212,6 +230,20 @@ function renderStatus(d){
   ].filter(Boolean).map(x=>`<span>${x}</span>`).join("");
   $("prog").style.width = st.progress!=null ? (Math.min(1,st.progress)*100).toFixed(1)+"%" : (state==="running"?"100%":"0");
 }
+
+function renderLive(d){
+  if(!d) return;
+  const state=d.status?.state;
+  const img = $("live");
+  if (d.has_live){
+    if(img.dataset.run && img.dataset.run!==d.run){img.removeAttribute("src");delete img.dataset.run;}
+    img.hidden = false; $("livePh").style.display = "none";
+    if (!img.dataset.busy && (state === "running" || img.dataset.run !== d.run || img.dataset.state !== state)){ img.dataset.busy = "1";
+      const n = new Image(); n.onload = n.onerror = () => { delete img.dataset.busy; };
+      const requested=d.run; n.onload = () => { if(S.data && S.data.run===requested && (!S.run||S.run===requested)){img.src = n.src;img.dataset.run=requested;img.dataset.state=state;} delete img.dataset.busy; };
+      n.src = "/live.jpg"+runQ()+(S.run?"&":"?")+"ts="+Date.now(); }
+  } else { img.removeAttribute("src"); delete img.dataset.run; img.hidden = true; $("livePh").style.display = ""; $("livePh").textContent=state==="starting"?"Đang khởi tạo model và nguồn hình ảnh…":state==="error"?"Pipeline gặp lỗi. Xem thông báo phía trên.":"Chưa có hình ảnh. Chọn nguồn và nhấn Bắt đầu demo ở phía trên."; }
+ }
 
 function kpi(label, val, sub, color){
   return `<div class="card kpi"><div class="lbl">${color?`<i class="sw" style="background:${color}"></i>`:""}${esc(label)}</div><div class="val">${esc(val)}</div><div class="sub">${esc(sub||"")}</div></div>`;
@@ -292,7 +324,7 @@ function renderList(d){
 
 /* ---------- modal ---------- */
 function openModal(id){ S.openId = id; $("ov").classList.add("open"); renderModal(); }
-function closeModal(){ S.openId = null; $("ov").classList.remove("open"); $("modal").innerHTML = ""; }
+function closeModal(){ lastModalKey = ""; S.openId = null; $("ov").classList.remove("open"); $("modal").innerHTML = ""; }
 $("ov").addEventListener("click", e => { if(e.target.id==="ov") closeModal(); });
 document.addEventListener("keydown", e => { if(e.key==="Escape") closeModal(); });
 
@@ -354,16 +386,66 @@ function openVideo(name){
   $("mClose").onclick = closeModal;
 }
 
+
+let mode="video", demoBusy=false, demoRun=null, demoActive=false, demoWarnings=[], actionError=false;
+const post=(url, data)=>api(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+function message(t,err=false){$("demoMsg").textContent=t;$("demoMsg").className=err?"error":"";}
+function updateControls(){ $("zoneOpen").disabled=demoBusy||demoActive; $("startBtn").disabled=demoBusy||demoActive||!$("zonePanel").hidden; $("modeVideo").disabled=demoBusy||demoActive||!$("zonePanel").hidden; $("modeCamera").disabled=demoBusy||demoActive||!$("zonePanel").hidden; $("stopBtn").disabled=demoBusy||!demoActive; $("followBtn").hidden=!demoRun||S.run===demoRun; }
+function setMode(m){if(demoBusy||demoActive||!$("zonePanel").hidden)return;mode=m;$("modeVideo").setAttribute("aria-pressed",m==="video");$("modeCamera").setAttribute("aria-pressed",m==="camera");$("videoFields").hidden=m!=="video";$("cameraFields").hidden=m!=="camera";$("realtime").disabled=m==="camera";$("saveVideo").checked=m==="video";}
+$("modeVideo").onclick=()=>setMode("video");$("modeCamera").onclick=()=>setMode("camera");
+async function demoOptions(){try{const o=await api("/api/demo/options");$("videoOptions").innerHTML=o.videos.map(v=>`<option value="${esc(v)}"></option>`).join("");$("zoneProfiles").innerHTML=["configs/zones.yaml",...(o.zone_profiles||[])].map(v=>`<option value="${esc(v)}"></option>`).join("");$("coat").value=o.coat;$("modelNote").textContent=o.coco_exists?"Đã tìm thấy yolo11n.pt.":"Chưa có yolo11n.pt. Ultralytics sẽ thử tải khi chạy lần đầu; có thể cần Internet.";if(!o.coat_exists)$("modelNote").textContent+=" Chưa có model áo blouse; thêm model đã train để chạy R1, hoặc chọn R2/R3/Tracking.";}catch(e){message(e.message,true);}}
+async function follow(){if(!demoRun)return;closeModal();S.run=demoRun;S.filter.rules.clear();S.filter.review="all";S.filter.q="";history.replaceState(null,"","?run="+encodeURIComponent(S.run));await loadRuns();await refresh();updateControls();}
+$("followBtn").onclick=follow;
+async function demoPoll(){try{const d=await api("/api/demo/state");demoRun=d.run;demoActive=d.active;updateControls();$("demoState").textContent=d.stopping?"Đang dừng…":d.active?(d.state==="running"?"Đang giám sát":"Đang khởi tạo…"):d.state==="error"?"Có lỗi":d.state==="finished"?"Hoàn tất":d.state==="stopped"?"Đã dừng":"Sẵn sàng";$("stopBtn").disabled=demoBusy||!d.active||d.stopping;if(!demoBusy&&!actionError){if(d.state==="error")message(d.error||"Pipeline gặp lỗi",true);else if(d.stopping)message("Đang dừng và hoàn tất lưu minh chứng…");else if(d.state==="running")message(["Đang giám sát. Xem hình ảnh bên dưới.",...demoWarnings].join("\n"));else if(d.state==="finished")message("Đã hoàn tất phiên demo.");else if(d.state==="stopped")message("Đã dừng phiên demo.");}}catch(e){$("demoState").textContent="Mất kết nối";}}
+$("demoForm").onsubmit=async e=>{e.preventDefault();if(demoBusy||demoActive||!$("zonePanel").hidden)return;actionError=false;demoBusy=true;updateControls();message("Đang chuẩn bị phiên demo…");try{const source=await getSource();if(savedZoneSource&&savedZonePath===$("zones").value&&savedZoneSource!==sourceKey(source))throw new Error("Nguồn đã đổi. Hãy vẽ lại vùng hoặc chọn YAML phù hợp.");const video=source.video;const d=await post("/api/demo/start",{mode,video,camera:$("camera").value,profile:$("profile").value,device:$("device").value,zones:$("zones").value,weights:$("weights").value,coat:$("coat").value,pose:$("pose").value,imgsz:Number($("imgsz").value),stride:Number($("stride").value),save_video:$("saveVideo").checked,realtime:$("realtime").checked});demoRun=d.run;demoActive=true;demoWarnings=d.warnings||[];message(["Đã tạo phiên. Đang tải mô hình…",...demoWarnings].join("\n"));await follow();}catch(e){actionError=true;message(e.message,true);}finally{demoBusy=false;updateControls();await demoPoll();}};
+$("stopBtn").onclick=async()=>{actionError=false;demoBusy=true;updateControls();try{await post("/api/demo/stop",{});message("Đang dừng và hoàn tất lưu minh chứng…");}catch(e){actionError=true;message(e.message,true);}finally{demoBusy=false;await demoPoll();}};
+
+/* ---------- zone editor ---------- */
+let uploadedFile=null,uploadedPath=null,savedZoneSource=null,savedZonePath=null;
+let Z={image:null,width:0,height:0,source:null,regions:[],draft:null,edit:-1,drag:null,busy:false,dirty:false};
+const zc=$("zoneCanvas"), ctx=zc.getContext("2d");
+function sourceKey(s){return s.mode+":"+(s.mode==="camera"?String(Number(s.camera)):s.video);}
+async function getSource(){
+  if(mode==="camera")return {mode,camera:$("camera").value};
+  const f=$("videoFile").files[0];let video=$("videoPath").value.trim();
+  if(f){if(f!==uploadedFile){const u=await api("/api/demo/upload",{method:"POST",headers:{"Content-Type":"application/octet-stream","X-Filename":encodeURIComponent(f.name)},body:f});uploadedFile=f;uploadedPath=u.video;}video=uploadedPath;}
+  if(!video)throw new Error("Hãy chọn video hoặc nhập đường dẫn.");return {mode,video};
+}
+function zmsg(t,err=false){$("zoneMsg").textContent=t;$("zoneMsg").className=err?"note error":"note";}
+function zfields(on){for(const id of ["videoFile","videoPath","camera"])$(id).disabled=on;}
+function zcontrols(){const draft=!!Z.draft,ready=!!Z.image&&!Z.busy&&!demoActive;for(const id of ["zonePreview","zoneImport","zoneClose","zoneSeconds"])$(id).disabled=Z.busy;$("zoneNew").disabled=!ready||draft;$("zoneFinish").disabled=!ready||!draft||Z.draft.polygon.length<3;$("zoneUndo").disabled=!ready||!draft||!Z.draft.polygon.length;$("zoneCancel").disabled=!ready||!draft;$("zoneSave").disabled=!ready||draft||!Z.regions.length;for(const id of ["zoneType","zoneId","zoneName"])$(id).disabled=Z.busy||!draft;$("zoneCount").textContent=draft?Z.draft.polygon.length+" đỉnh · bấm quanh biên, kéo để chỉnh":"Chọn + Vùng mới hoặc Sửa một vùng";}
+function zpaint(){if(!Z.image){zcontrols();return;}ctx.clearRect(0,0,zc.width,zc.height);ctx.drawImage(Z.image,0,0,zc.width,zc.height);function poly(z,active){const pts=z.polygon;if(!pts.length)return;const color=z.type==="restricted"?"#f97316":"#22c55e";ctx.lineWidth=3;ctx.strokeStyle=color;ctx.fillStyle=z.type==="restricted"?"rgba(249,115,22,.23)":"rgba(34,197,94,.20)";ctx.beginPath();pts.forEach(([x,y],i)=>i?ctx.lineTo(x*zc.width,y*zc.height):ctx.moveTo(x*zc.width,y*zc.height));if(pts.length>=3){ctx.closePath();ctx.fill();}ctx.stroke();if(active){for(const [x,y] of pts){ctx.beginPath();ctx.arc(x*zc.width,y*zc.height,6,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();ctx.stroke();}}ctx.font="bold 15px system-ui";ctx.lineWidth=4;ctx.strokeStyle="#111827";ctx.strokeText(z.zone_id,pts[0][0]*zc.width+8,Math.max(18,pts[0][1]*zc.height-8));ctx.fillStyle=color;ctx.fillText(z.zone_id,pts[0][0]*zc.width+8,Math.max(18,pts[0][1]*zc.height-8));}Z.regions.forEach((z,i)=>{if(i!==Z.edit)poly(z,false);});if(Z.draft)poly(Z.draft,true);zcontrols();}
+function zlist(){const el=$("zoneList");el.replaceChildren();Z.regions.forEach((z,i)=>{const row=document.createElement("div");row.className="zone-item";row.setAttribute("aria-current",String(i===Z.edit));const sw=document.createElement("span");sw.className="sw";sw.style.background=z.type==="restricted"?"#f97316":"#22c55e";const label=document.createElement("span");label.style.flex="1";label.textContent=z.zone_id+" · "+z.type;const edit=document.createElement("button");edit.className="btn";edit.type="button";edit.textContent="Sửa";edit.disabled=!!Z.draft||Z.busy||!Z.image;edit.onclick=()=>{Z.edit=i;Z.draft=JSON.parse(JSON.stringify(z));zsync();zlist();zpaint();};const del=document.createElement("button");del.type="button";del.className="btn danger";del.textContent="Xóa";del.disabled=!!Z.draft||Z.busy;del.onclick=()=>{Z.regions.splice(i,1);Z.dirty=true;zlist();zpaint();};row.append(sw,label,edit,del);el.append(row);});}
+function zsync(){$("zoneId").value=Z.draft.zone_id;$("zoneName").value=Z.draft.name||"";$("zoneType").value=Z.draft.type;}
+function zresetDraft(){Z.draft=null;Z.edit=-1;Z.drag=null;zlist();zpaint();}
+async function zpreview(){if(Z.busy||demoActive)return;Z.busy=true;zcontrols();zlist();zmsg("Đang lấy khung hình nguồn…");try{const source=await getSource();const data=await post("/api/demo/preview",{...source,seconds:mode==="video"?Number($("zoneSeconds").value):0});const img=new Image();img.src=data.image;await img.decode();Z.image=img;Z.width=data.width;Z.height=data.height;Z.source=source;zc.width=img.naturalWidth;zc.height=img.naturalHeight;zc.hidden=false;$("zonePlaceholder").hidden=true;$("zoneImageInfo").textContent=`Ảnh gốc ${data.width} × ${data.height} px`;zmsg("Ảnh đã sẵn sàng. Camera đã được giải phóng nếu dùng camera USB.");}catch(e){zmsg(e.message,true);}finally{Z.busy=false;zlist();zpaint();}}
+$("zoneOpen").onclick=()=>{if(demoBusy||demoActive)return;$("zoneType").value="restricted";Z={image:null,width:0,height:0,source:null,regions:[],draft:null,edit:-1,drag:null,busy:false,dirty:false};zc.hidden=true;$("zonePlaceholder").hidden=false;$("zoneImageInfo").textContent="";$("zoneTimeLabel").hidden=$("zoneSeconds").hidden=mode==="camera";$("zoneSeconds").value=0;$("zonePanel").hidden=false;zfields(true);updateControls();zlist();zcontrols();$("zonePanel").scrollIntoView({block:"start",behavior:"smooth"});zpreview();};
+$("zoneClose").onclick=()=>{if(Z.busy)return;if((Z.dirty||Z.draft)&&!confirm("Đóng và bỏ các thay đổi chưa lưu?"))return;$("zonePanel").hidden=true;zfields(false);updateControls();};
+$("zonePreview").onclick=zpreview;
+$("zoneImport").onclick=async()=>{if(Z.draft){zmsg("Hãy hoàn tất hoặc hủy bản vẽ trước.",true);return;}if(Z.regions.length&&!confirm("Thay danh sách vùng hiện tại bằng YAML đang chọn?"))return;Z.busy=true;zcontrols();zlist();try{const d=await post("/api/demo/zones/read",{path:$("zones").value});Z.regions=d.zones;Z.dirty=true;zmsg("Đã nạp vùng. Kiểm tra lại các đường biên theo ảnh nguồn hiện tại.");}catch(e){zmsg(e.message,true);}finally{Z.busy=false;zlist();zpaint();}};
+$("zoneNew").onclick=()=>{if(!Z.image||Z.draft||Z.busy||Z.regions.length>=30){if(Z.regions.length>=30)zmsg("Tối đa 30 vùng.",true);return;}const typ=$("zoneType").value;let n=1;while(Z.regions.some(z=>z.zone_id===typ+"_"+n))n++;Z.draft={zone_id:typ+"_"+n,name:"",type:typ,polygon:[]};Z.edit=-1;zsync();zlist();zpaint();};
+for(const [id,key] of [["zoneId","zone_id"],["zoneName","name"],["zoneType","type"]])$(id).oninput=()=>{if(Z.draft){Z.draft[key]=$(id).value;zpaint();}};
+$("zoneUndo").onclick=()=>{if(Z.draft){Z.draft.polygon.pop();zpaint();}};
+$("zoneCancel").onclick=zresetDraft;
+$("zoneFinish").onclick=()=>{const d=Z.draft;if(!d||d.polygon.length<3)return;d.zone_id=d.zone_id.trim();if(!/^[A-Za-z0-9_-]{1,48}$/.test(d.zone_id)||Z.regions.some((z,i)=>i!==Z.edit&&z.zone_id===d.zone_id)){zmsg("ID vùng không hợp lệ hoặc bị trùng.",true);return;}if(Z.edit<0)Z.regions.push(d);else Z.regions[Z.edit]=d;Z.dirty=true;zresetDraft();zmsg("Đã hoàn tất vùng. Bạn có thể vẽ thêm hoặc lưu.");};
+function zpoint(e){const b=zc.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),Math.max(0,Math.min(1,(e.clientY-b.top)/b.height))].map(x=>Math.round(x*1e6)/1e6);}
+zc.onpointerdown=e=>{if(!Z.draft||Z.busy||demoActive||e.button!==0)return;const pt=zpoint(e),b=zc.getBoundingClientRect(),p=Z.draft.polygon;const near=p.findIndex(([x,y])=>Math.hypot((x-pt[0])*b.width,(y-pt[1])*b.height)<12);if(near>=0){Z.drag=near;zc.setPointerCapture(e.pointerId);}else if(p.length<80)p.push(pt);else zmsg("Tối đa 80 đỉnh mỗi vùng.",true);zpaint();};
+zc.onpointermove=e=>{if(Z.draft&&Z.drag!==null){Z.draft.polygon[Z.drag]=zpoint(e);zpaint();}};
+zc.onpointerup=zc.onpointercancel=()=>{Z.drag=null;};
+$("zoneSave").onclick=async()=>{if(Z.draft||!Z.image||!Z.regions.length||Z.busy)return;Z.busy=true;zcontrols();zlist();try{const d=await post("/api/demo/zones/save",{width:Z.width,height:Z.height,zones:Z.regions});$("zones").value=d.path;const option=document.createElement("option");option.value=d.path;$("zoneProfiles").append(option);savedZonePath=d.path;savedZoneSource=sourceKey(Z.source);Z.regions=d.zones;Z.dirty=false;zmsg("Đã lưu: "+d.path);message("Đã chọn vùng mới. Có thể bắt đầu demo.");$("zonePanel").hidden=true;zfields(false);updateControls();}catch(e){zmsg(e.message,true);}finally{Z.busy=false;zlist();zpaint();}};
+
 /* ---------- misc ---------- */
-$("runSel").onchange = e => { S.run = e.target.value; S.filter.rules.clear(); S.filter.review="all"; S.filter.q="";
+$("runSel").onchange = e => { closeModal(); S.run = e.target.value; S.filter.rules.clear(); S.filter.review="all"; S.filter.q="";
   history.replaceState(null,"","?run="+encodeURIComponent(S.run)); refresh(); };
 $("themeBtn").onclick = () => { const r = document.documentElement;
   const dark = r.dataset.theme ? r.dataset.theme==="dark" : matchMedia("(prefers-color-scheme: dark)").matches;
   r.dataset.theme = dark ? "light" : "dark"; };
 
 (async function(){
-  await loadRuns(); await refresh();
-  setInterval(refresh, 1500);
+  await loadRuns(); await refresh(); await demoOptions(); await demoPoll();
+  setInterval(demoPoll, 800);
+  setInterval(refresh, 700);
+  setInterval(()=>{if(S.data?.status?.state==="running")renderLive(S.data);}, 150);
   setInterval(loadRuns, 8000);
 })();
 </script>

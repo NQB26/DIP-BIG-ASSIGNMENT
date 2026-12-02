@@ -1,0 +1,17 @@
+camera_id: dashboard
+reference_frame:
+  width: 1280
+  height: 720
+zones:
+- zone_id: restricted_1
+  name: restricted_1
+  type: restricted
+  polygon:
+  - - 0.668878
+    - 0.719048
+  - - 0.951531
+    - 0.693651
+  - - 0.784184
+    - 0.564853
+  - - 0.598469
+    - 0.588435

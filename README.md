@@ -1,288 +1,309 @@
-# DIP-BIG-ASSIGNMENT
+# DIP-BIG-ASSIGNMENT — Hệ thống giám sát an toàn phòng thí nghiệm
 
-## B. Phân hệ Tracking & Safety Logic (`src/tracking_rules/`)
+Bài tập lớn môn Xử lý ảnh số (Digital Image Processing). Hệ thống phân tích video hoặc camera USB, phát hiện người và vật thể, theo dõi ID người, kiểm tra các quy tắc an toàn và hiển thị cảnh báo trên Dashboard cục bộ.
 
-### 1. Tổng quan
+Repository: <https://github.com/NQB26/DIP-BIG-ASSIGNMENT>
 
+## 1. Chức năng và kiến trúc
+
+| Quy tắc | Nội dung | Vùng | Thời gian xác nhận trong profile Dashboard All |
+|---|---|---|---:|
+| R1 — `NO_LAB_COAT` | Phát hiện người không mặc áo blouse (ghép áo với người bằng IoA) | `general` | 2,5 s |
+| R2 — `RESTRICTED_ZONE` | Điểm giữa cạnh dưới bbox người nằm trong polygon hạn chế | `restricted` | 1,5 s |
+| R3 — `PHONE_USAGE` | Phát hiện ứng viên hành vi sử dụng điện thoại dựa trên liên kết điện thoại với cổ tay bằng pose | `general` | 3,0 s |
+
+Các ngưỡng được cấu hình bằng YAML. R3 chỉ là dấu hiệu nghi sử dụng điện thoại, không khẳng định chắc chắn hành vi. Bộ lọc thời gian FSM (NORMAL → PENDING → CONFIRMED → COOLDOWN) hạn chế cảnh báo chớp tắt và trùng lặp. ByteTrack chỉ theo dõi lớp `person`; áo và điện thoại được liên kết theo từng frame.
+
+```mermaid
+flowchart LR
+    A[Video hoặc camera] --> B[YOLO Detection]
+    B --> C[ByteTrack]
+    B --> D[Rule Engine R1 R2 R3]
+    C --> D
+    A --> P[YOLO Pose khi bật R3]
+    P --> D
+    Z[Zones và Rules YAML] --> D
+    D --> F[FSM]
+    F --> E[Event log và minh chứng]
+    E --> W[Dashboard]
+    W -->|Chọn nguồn và chạy/dừng| A
 ```
-[Detection] ─▶ [PersonTracker (ByteTrack)] ─▶ [Rule Engine: hình học R1/R2/R3] ─▶ [FSM lọc thời gian] ─▶ [RuleEvent JSON]
-                                                       ▲
-                                        configs/zones.yaml, configs/rules.yaml
+
+Dashboard hỗ trợ tải video, chọn camera, vẽ vùng polygon, lựa chọn rule/CPU/GPU, xem ảnh đã xử lý và tracking ID, xem lịch sử cảnh báo, minh chứng và xuất CSV. Server HTTP dùng thư viện chuẩn Python; không cần Node.js, Flask hoặc cơ sở dữ liệu bên ngoài.
+
+## 2. Cấu trúc thư mục
+
+```text
+DIP-BIG-ASSIGNMENT/
+├── configs/              # Cấu hình rule, vùng, dataset
+├── data/                 # Đặt video kiểm thử và ground truth
+├── models/               # Đặt model áo blouse đã train
+├── events/               # JSON schema và tài liệu sự kiện
+├── reports/              # Kết quả phân tích dữ liệu, tài liệu kỹ thuật cũ
+├── scripts/              # Chuẩn bị dữ liệu, train, kiểm thử và script chạy
+├── src/
+│   ├── perception/       # YOLO detection và pose
+│   ├── tracking_rules/   # ByteTrack, hình học, liên kết đối tượng, FSM
+│   ├── pipeline/         # Pipeline tích hợp, overlay, log, minh chứng
+│   ├── dashboard/        # HTTP API, giao diện web, zone editor
+│   └── evaluation/       # Đánh giá cảnh báo
+├── tests/                # Bộ kiểm thử tự động
+├── runs/                 # Tự sinh khi chạy (không cần có sẵn)
+├── best.pt               # Checkpoint hand pose cũ, KHÔNG phải model áo blouse
+├── yolo11n-pose.pt        # Checkpoint pose người
+├── pytest.ini
+├── requirements.txt
+└── README.md
 ```
 
-Nguyên tắc thiết kế đã chốt:
+## 3. Cài đặt môi trường
 
-1. **Chỉ track `person`.** `lab_coat` và `cell_phone` được ghép với person bằng hình học ở từng frame (không track) → ít ID switch, code đơn giản.
-2. **Thời gian = video time** (`frame_id / fps`), không dùng đồng hồ hệ thống → chạy offline/real-time cho cùng kết quả, test lặp lại được.
-3. **Ngưỡng nằm hết trong YAML**; code không có số "ma thuật".
-4. **Mỗi cặp `(track_id, rule_id)` có 1 FSM riêng**; track vắng mặt vẫn được cập nhật `violated=False` để grace/cooldown chạy đúng.
-5. **Detector chạy ngưỡng thấp (0.25)**; việc lọc theo conf do tracker/rule đảm nhiệm (ByteTrack cần cả detection conf thấp để nối track).
+### 3.1. Yêu cầu
 
-### 2. Tracking (ByteTrack)
+- Windows 10/11 64-bit; hướng dẫn bên dưới dùng PowerShell. Python 3.12 64-bit được khuyến nghị. Linux/macOS có thể chạy bằng Python và OpenCV tương thích, nhưng chưa xác nhận toàn bộ quy trình trên các hệ điều hành này.
+- Git (nếu clone repository), trình duyệt Edge/Chrome, Internet khi tải thư viện hoặc model lần đầu.
+- CPU dùng được; GPU NVIDIA và driver phù hợp là tùy chọn. Camera USB chỉ cần khi chạy trực tiếp. FFmpeg trong PATH là tùy chọn để chuyển codec clip minh chứng sang H.264.
 
-| Tham số (`configs/rules.yaml → tracker`, có mặc định trong code) | Mặc định | Ý nghĩa / khi nào chỉnh |
+### 3.2. Tải project
+
+Nếu dùng Git:
+
+```powershell
+git clone https://github.com/NQB26/DIP-BIG-ASSIGNMENT.git
+cd DIP-BIG-ASSIGNMENT
+```
+
+Nếu dùng ZIP bản wrap-up, giải nén rồi mở PowerShell ở thư mục chứa `README.md`, `requirements.txt` và `src/`. Dùng bản mã nguồn đã tích hợp Dashboard/Zone Editor; clone nhánh chưa cập nhật có thể chưa chứa các tính năng này.
+
+### 3.3. Tạo môi trường ảo
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python --version
+python -m pip install --upgrade pip
+```
+
+Nếu không có Python Launcher `py`, dùng `python -m venv .venv` sau khi xác nhận `python --version` là 3.12. Nếu PowerShell chặn Activate.ps1, có thể dùng trực tiếp `.\.venv\Scripts\python.exe` thay cho `python` trong mọi lệnh bên dưới (không cần thay đổi execution policy). Nếu đã có `.venv` hoạt động, chỉ cần kích hoạt lại.
+
+### 3.4. Cài thư viện
+
+**Cách mặc định (khuyến nghị để bắt đầu): cài PyTorch CPU, sau đó cài requirements.**
+
+```powershell
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
+python -m pip check
+```
+
+**Nếu sử dụng GPU NVIDIA:** chọn Windows / Pip / Python / phiên bản CUDA phù hợp tại <https://pytorch.org/get-started/locally/>, chạy lệnh cài PyTorch tương ứng thay cho lệnh CPU ở trên, rồi chạy `python -m pip install -r requirements.txt`. Không cài đè bản CPU nếu GPU đang hoạt động. PyTorch và TorchVision phải là cặp tương thích. File requirements giữ phiên bản gốc của `ultralytics`, `trackers`, `supervision`, còn PyTorch/TorchVision dùng khoảng phiên bản để pip chọn cặp phù hợp; đây không phải lockfile của toàn bộ môi trường.
+
+Kiểm tra thư viện:
+
+```powershell
+python -c "import cv2, numpy, torch, torchvision, ultralytics, supervision, yaml, pytest, jsonschema; from trackers import ByteTrackTracker; print('Imports OK'); print('Torch:', torch.__version__); print('CUDA:', torch.cuda.is_available())"
+```
+
+Kiểm tra khởi tạo wrapper ByteTrack thực tế (không cần video):
+
+```powershell
+$env:PYTHONPATH = "$PWD\src"
+python -c "from tracking_rules.tracker import PersonTracker; t=PersonTracker(); print('ByteTrack OK:', t.update([]))"
+```
+
+Nếu CUDA là `False`, chọn CPU. Không cần CUDA Toolkit chỉ để chạy PyTorch wheel CPU. Có thể lưu phiên bản đã cài thực tế để tái lập môi trường sau khi demo thành công bằng `python -m pip freeze | Set-Content -Encoding utf8 requirements-lock.txt` (file bổ sung, không thay thế requirements chính).
+
+## 4. Chuẩn bị model và video
+
+| File | Tình trạng trong ZIP wrap-up | Sử dụng |
 |---|---|---|
-| `lost_buffer_sec` | 1.5 | Giữ track khi bị che. Tăng nếu hay bị đổi ID sau khi che; giảm nếu ID "ma" tồn tại lâu |
-| `activation_threshold` | 0.5 | Conf tối thiểu để khởi tạo track mới |
-| `high_conf_threshold` | 0.6 | Ngưỡng tách detection conf cao/thấp (2 giai đoạn association) |
-| `min_consecutive_frames` | 2 | Số frame liên tiếp mới xác nhận track (giảm ID rác) |
-| `min_iou` | 0.1 | IoU tối thiểu khi ghép |
+| `yolo11n.pt` | Chưa có; Ultralytics có thể tự tải khi chạy lần đầu | COCO person/cell phone; cần cho mọi chế độ |
+| `models/labcoat_best.pt` | Chưa có; chép checkpoint áo blouse đã train của nhóm | R1 hoặc All |
+| `yolo11n-pose.pt` | Có sẵn | R3 dùng pose |
+| `best.pt` | Có sẵn nhưng metadata ghi task `pose`, lớp `hand` | Không dùng cho R1; giữ lại checkpoint cũ |
+| `data/zone_test.mp4` | Chưa có; đặt video của nhóm vào đây hoặc tải từ Dashboard | Ví dụ demo video |
 
-Triển khai: `tracker.py` (`PersonTracker`) dùng `trackers.ByteTrackTracker`; chỉ trả các track đã xác nhận (`track_id >= 0`).
+Nếu checkpoint áo blouse đang ở `runs/detect/runs/detect/labcoat_v3_baseline/weights/best.pt`, Dashboard ưu tiên đường dẫn đó nếu tồn tại. Bạn có thể chép file đó vào `models/labcoat_best.pt` hoặc nhập đường dẫn đúng trong cấu hình nâng cao. Model áo blouse phải là object detection với lớp `lab_coat` (hoặc `labcoat`); không được dùng model hand/pose làm model áo. Chỉ dùng checkpoint tin cậy của nhóm hoặc nguồn chính thức.
 
-### 3. Ba quy tắc
+Tải trước model COCO (khi có Internet):
 
-Điều kiện chung: `person.conf ≥ person_conf_min` và **chân** `P_foot = ((x1+x2)/2, y2)` nằm trong zone phù hợp. Nếu không khai báo zone `general` nào, toàn khung hình được coi là `general`.
-
-**R1 – `NO_LAB_COAT`** (zone `general`)
-- Áp dụng khi `height(person) ≥ min_person_height_px` (giữ `min_person_height_px: 100` như `rules.yaml` hiện có; nếu muốn độc lập độ phân giải, xoá key này và dùng `common.min_person_height_ratio`, mặc định 0.25).
-- Ghép áo–người: `IoA = Area(coat ∩ person) / Area(coat) ≥ min_ioa_threshold (0.6)` và `coat.conf ≥ coat_conf_min`. **Mỗi áo chỉ gán cho 1 người** (người có IoA cao nhất) để 2 người đứng sát nhau không "dùng chung" 1 áo.
-- `coat_hold_sec = 0.5`: sau lần thấy áo gần nhất, vẫn coi là có áo 0.5s (chống detector chớp tắt).
-- Vi phạm khi *không* có áo; xác nhận sau `min_duration_sec = 2.5s`.
-
-**R2 – `RESTRICTED_ZONE`**
-- Vi phạm khi `P_foot` nằm trong polygon `type: restricted` (point-in-polygon, ray casting). Xác nhận sau `1.5s`.
-
-**R3 – `PHONE_USAGE`** (zone `general`)
-- ROI thân trên: `y1 … y1 + upper_body_ratio × (y2−y1)` (0.65), cùng chiều rộng bbox person.
-- Tâm `cell_phone` (`conf ≥ 0.3`) nằm trong ROI → gán cho person có tâm ROI gần nhất. Xác nhận sau `3.0s`.
-- Điện thoại đặt trên bàn thường thấp hơn ROI nên bị loại; xem mục "Hạn chế".
-
-### 4. FSM lọc thời gian
-
-```
-NORMAL ──vi phạm──▶ PENDING ──đủ min_duration──▶ CONFIRMED ──(bước kế)──▶ COOLDOWN ──hết cooldown──▶ NORMAL
-                      │
-                      └── mất vi phạm > grace_period ──▶ NORMAL   (reset bộ đếm)
+```powershell
+python -c "from ultralytics import YOLO; m=YOLO('yolo11n.pt'); print(m.names)"
 ```
 
-| Trạng thái | Hành vi |
+Kiểm tra model áo đã chép:
+
+```powershell
+python -c "from ultralytics import YOLO; m=YOLO('models/labcoat_best.pt'); print(m.task, m.names)"
+```
+
+Kết quả cần có task `detect` và lớp áo blouse phù hợp. Nếu chưa có model áo, **chạy Tracking, R2 hoặc R3 thay vì All/R1**. Không thể tái tạo chính xác model áo đã train nếu thiếu dữ liệu và checkpoint gốc. `scripts/train_labcoat.py` là script train của nhóm nếu có dataset thích hợp; dùng `python scripts/train_labcoat.py --help` để xem tham số.
+
+## 5. Chạy hệ thống bằng Dashboard (cách chính)
+
+### 5.1. Khởi động
+
+```powershell
+python .\src\dashboard\server.py --port 8000
+```
+
+Mở <http://127.0.0.1:8000>. Có thể dùng script `.\scripts\run_dashboard.ps1` (chạy từ gốc project; nếu mở trình duyệt trước lúc server sẵn sàng, tải lại trang). Giữ terminal server hoạt động. Không cần mở một terminal pipeline riêng.
+
+### 5.2. Chọn nguồn video hoặc camera
+
+| Video có sẵn | Camera USB |
 |---|---|
-| `NORMAL` | Chưa vi phạm. Có vi phạm → `PENDING`, ghi `start_t` |
-| `PENDING` | Mất vi phạm ≤ `grace_period_sec` → giữ nguyên bộ đếm; > grace → về `NORMAL`. `t − start_t ≥ min_duration_sec` → `CONFIRMED` |
-| `CONFIRMED` | Trạng thái thoáng qua đúng 1 bước: **phát 1 event**, rồi sang `COOLDOWN` |
-| `COOLDOWN` | Bỏ qua mọi đầu vào trong `cooldown_sec`; hết thì về `NORMAL`. Nếu hành vi vẫn tiếp diễn, chu kỳ lặp lại (nhắc lại sau ≈ `cooldown + min_duration`) |
+| Chọn Video có sẵn; tải MP4/AVI/MOV từ máy (giới hạn 1 GB) hoặc nhập đường dẫn video trên máy server. | Cắm camera vào máy chạy server, chọn Camera USB, nhập index 0/1/2 tùy thiết bị. |
+| Có thể chọn lưu video đã xử lý. | Đóng ứng dụng đang dùng camera, bật quyền camera của Windows cho ứng dụng desktop. |
+| Khi chạy hết video, pipeline kết thúc. | Nhấn Dừng demo để đóng camera; không cần cấp quyền camera trên trình duyệt. |
 
-(Bản nháp cũ có mũi tên "mất dấu quá lâu → COOLDOWN"; đã sửa thành `→ NORMAL` vì chưa phát cảnh báo thì không cần cooldown.)
+### 5.3. Vẽ vùng giám sát (Zone Editor)
 
-**Chống trùng khi ID switch:** nếu cùng `rule_id` đã có event trong `cooldown_sec` gần nhất và bbox mới có IoU ≥ `dedup_iou (0.5)` với bbox event đó thì bỏ qua (người cũ bị đổi sang `track_id` mới sẽ không bị báo lại).
+1. Chọn nguồn, dừng phiên demo nếu đang chạy.
+2. Nhấn **Vẽ vùng giám sát**. Hệ thống lấy khung hình gốc từ video/camera, không cần chạy YOLO. Có thể chọn thời điểm trong video và lấy lại ảnh.
+3. Nhấn **+ Vùng mới**, đặt ID duy nhất, chọn `general` cho R1/R3 hoặc `restricted` cho R2.
+4. Bấm ít nhất ba đỉnh theo thứ tự quanh biên; kéo đỉnh để sửa, lùi đỉnh nếu cần; nhấn **Hoàn tất vùng**. Vẽ thêm các vùng nếu cần.
+5. Nhấn **Lưu và sử dụng vùng**. YAML được lưu vào `configs/dashboard_zones/zones_*.yaml`, không ghi đè file gốc. Có thể nạp lại file YAML từ danh sách.
 
-### 5. Data contract (khớp `data_contract.md` hiện có)
+Tọa độ polygon được chuẩn hóa theo chiều rộng và chiều cao khung hình, trong khoảng 0–1. File `configs/zones.yaml` gốc chỉ có vùng `general`, nên phải vẽ vùng `restricted` trước khi kiểm thử R2. Profile All tắt `full_frame_fallback`, vì vậy cần khai báo `general` để R1/R3 hoạt động. Không dùng polygon của góc quay cũ cho camera mới. Khi đổi vị trí camera, vẽ lại vùng. Editor không thay đổi vùng trong lúc pipeline chạy.
 
-**Đầu vào Rule Engine** giữ nguyên: mỗi frame có `tracks` (person kèm `track_id`) và `objects` (`lab_coat`, `cell_phone`, key tên lớp là `class`). `RuleEngine.update(frame_id, t, tracks, objects, (W, H))` nhận đúng hai danh sách này (đổi `class` → `class_name` khi tạo `Track`/`Detection`; tên lớp được chuẩn hoá `cell phone` → `cell_phone`).
+### 5.4. Chạy và theo dõi
 
-**Đầu ra `RuleEvent`**: giữ nguyên toàn bộ trường trong contract để Dashboard của Hậu không phải sửa; mọi trường mới đều **tuỳ chọn (additive)**.
+Chọn chế độ (Tracking / R1 / R2 / R3 / All), thiết bị CPU hoặc CUDA 0, kiểm tra model trong Cấu hình nâng cao, sau đó nhấn **Bắt đầu demo**. Để chạy thử lần đầu, chọn Tracking với `imgsz=416`, stride 1 hoặc 2; nếu CPU chậm, thử 320/stride 2. Giảm kích thước ảnh hoặc bỏ frame có thể giảm chất lượng tracking. Dashboard hiển thị JPEG cập nhật định kỳ, không đảm bảo 30 FPS.
 
-| Nhóm | Trường |
+| Profile | File cấu hình |
 |---|---|
-| Lõi (có sẵn trong contract) | `event_id`, `rule_id`, `rule_name`, `track_id`, `status`, `timestamp`, `video_time_sec`, `duration_sec`, `zone_id`, `bbox`, `evidence{image_path, clip_path}` |
-| Mở rộng (mới, tuỳ chọn) | `schema_version`, `severity`, `frame_id`, `violation_start_sec`, `zone_type`, `frame_size`, `confidence`, `details`, `source` |
+| Chỉ phát hiện & tracking | `configs/rules_fusion_smoke.yaml` |
+| R1 | `configs/rules_r1_test.yaml` |
+| R2 | `configs/rules_r2_test.yaml` |
+| R3 | `configs/rules_r3_pose_test.yaml` |
+| All | `configs/rules_dashboard_all.yaml` |
+| Original | `configs/rules.yaml` |
+
+Xem bounding box, ID, vùng, thống kê FPS/cảnh báo, lịch sử, ảnh/clip minh chứng. Chọn dừng hoặc để video kết thúc. Dừng server bằng Ctrl+C sau khi dừng demo.
+
+## 6. Chạy từ dòng lệnh (tùy chọn)
+
+Thực hiện tại thư mục gốc, sau khi đã chuẩn bị video, model, vùng tương ứng.
+
+**Kiểm thử tích hợp Detection + ByteTrack (không cần model áo):**
+
+```powershell
+python .\src\pipeline\runner.py --source .\data\zone_test.mp4 --weights yolo11n.pt --rules .\configs\rules_fusion_smoke.yaml --zones .\configs\zones.yaml --device cpu --imgsz 416 --max-frames 120 --out .\runs\smoke_tracking --show
+```
+
+**Chạy cả ba luật:** thay `configs/zones.yaml` trong lệnh dưới bằng YAML đã vẽ có cả `general` và `restricted` cho video đang dùng.
+
+```powershell
+python .\src\pipeline\runner.py --source .\data\zone_test.mp4 `
+  --weights yolo11n.pt --lab-coat-weights .\models\labcoat_best.pt `
+  --pose-weights yolo11n-pose.pt --rules .\configs\rules_dashboard_all.yaml `
+  --zones .\configs\zones.yaml --device cpu --imgsz 512 `
+  --out .\runs\demo_all --show
+```
+
+Đổi `--source 1` để dùng camera index 1. Nhấn Q trong cửa sổ OpenCV hoặc Ctrl+C để dừng. `--tracker simple` chỉ là IoU tracker dự phòng cho smoke test, không thay thế ByteTrack khi đánh giá chính thức. `--no-save-video` bỏ lưu video annotated.
+
+**Kiểm thử riêng module Tracking/Rule Engine bằng script của nhóm (ví dụ R1):**
+
+```powershell
+python .\scripts\test_tracker.py --video .\data\zone_test.mp4 `
+  --weights yolo11n.pt --lab-coat-weights .\models\labcoat_best.pt `
+  --zones .\configs\zones.yaml --rules .\configs\rules_r1_test.yaml `
+  --out .\runs\r1_validation --imgsz 512 --device cpu --show
+```
+
+Đây là công cụ kiểm thử độc lập, không phải Dashboard pipeline. Không dùng chung thư mục output cho các lần chạy khác nhau nếu cần so sánh kết quả.
+
+## 7. Kiểm thử và đánh giá
+
+### 7.1. Kiểm thử tự động
+
+```powershell
+python -m pytest -q
+```
+
+`pytest.ini` đã thiết lập `testpaths = tests` và `pythonpath = src`. Để xem chi tiết hoặc kiểm tra riêng module:
+
+```powershell
+python -m pytest -v tests/test_rules.py tests/test_r1_smoke.py tests/test_r2_smoke.py tests/test_r3_pose.py
+python -m pytest -v tests/test_dashboard_demo.py tests/test_dashboard_zones.py
+```
+
+Các test bao gồm: chuẩn bị/kiểm tra dataset, detector fusion bằng đối tượng giả, hình học và pose association, FSM và R1/R2/R3, event schema, log và minh chứng, thống kê/đánh giá, API start-stop/upload, lấy khung hình video, kiểm tra polygon và lưu/nạp YAML. Có test chống dùng model sai lớp hoặc sai task cho R1.
+
+**Kết quả khi wrap-up:** `110 passed` trên Linux, Python 3.13.5, dùng các dependency có sẵn trong môi trường kiểm thử. Một số test dùng model/camera/tiến trình giả, không yêu cầu weights YOLO thật. Không đồng nghĩa đã kiểm thử thành công cài mới Python 3.12 trên Windows, inference YOLO/ByteTrack thật, GPU hay camera vật lý. Thử phân giải/cài toàn bộ requirements trong môi trường wrap-up không thành công do kho package không cung cấp phiên bản yêu cầu tại đây; các phiên bản core đã đối chiếu PyPI. Cần chạy các bước 3.4 và 7.2 trên máy demo trước khi nộp.
+
+### 7.2. Checklist kiểm thử thực tế trước khi nộp
+
+- [ ] Tạo môi trường mới, cài `requirements.txt`, `pip check` không báo xung đột, import thư viện và khởi tạo ByteTrack thành công.
+- [ ] Chạy `python -m pytest -q`, không có test thất bại.
+- [ ] Mở Dashboard, chạy Tracking với video thật; kiểm tra bbox, ID, frame tăng và nút Dừng.
+- [ ] Vẽ `general` và `restricted`; lưu, nạp lại YAML; kiểm tra vùng đúng với hình ảnh nguồn.
+- [ ] R1: mặc/không mặc áo trong vùng general; đủ thời gian xác nhận mới cảnh báo.
+- [ ] R2: vào vùng restricted đủ thời gian; ra ngoài hoặc đi qua ngắn để kiểm tra grace/FSM.
+- [ ] R3: so sánh điện thoại gần cổ tay với trường hợp đặt trên bàn; kiểm tra cảnh báo theo profile pose.
+- [ ] Chạy All với đầy đủ model và vùng; kiểm tra log, minh chứng và xuất CSV.
+- [ ] Thực hiện lại với camera USB vật lý; dừng rồi mở lại để kiểm tra giải phóng camera.
+
+### 7.3. Kết quả đầu ra
+
+Mỗi phiên Dashboard tạo một thư mục `runs/demo_.../`, bao gồm:
+
+| File/thư mục | Nội dung |
+|---|---|
+| `status.json`, `live.jpg` | Trạng thái và khung hình hiện tại |
+| `pipeline.log` | Log tiến trình, lỗi model hoặc camera |
+| `events.jsonl` | Các sự kiện đã xác nhận và bản cập nhật minh chứng (khi có sự kiện) |
+| `evidence/` | Ảnh snapshot và clip (khi có cảnh báo) |
+| `pipeline_summary.json` | Số frame, số sự kiện, FPS, độ trễ xử lý |
+| `rules_used.yaml`, `zones_used.yaml` | Bản sao cấu hình dùng trong phiên |
+| `pipeline_annotated.mp4` | Video đã xử lý, nếu bật lưu |
+| `reviews.json` | Nhãn review TP/FP khi người dùng đánh giá cảnh báo |
+
+### 7.4. Đánh giá định lượng
+
+Tạo ground truth cho video của nhóm. Ví dụ định dạng (chỉ minh họa, không phải số liệu thực nghiệm):
 
 ```json
 {
-  "event_id": "EVT_20261115_0001",
-  "rule_id": "R3",
-  "rule_name": "PHONE_USAGE",
-  "track_id": 3,
-  "status": "CONFIRMED",
-  "timestamp": "2026-11-15T10:15:32.400",
-  "video_time_sec": 4.83,
-  "duration_sec": 3.05,
-  "zone_id": "lab_main_area",
-  "bbox": [320.0, 140.0, 450.0, 480.0],
-  "evidence": { "image_path": null, "clip_path": null },
-
-  "schema_version": "1.0",
-  "severity": "medium",
-  "frame_id": 145,
-  "violation_start_sec": 1.78,
-  "zone_type": "general",
-  "frame_size": { "width": 1280, "height": 720 },
-  "confidence": 0.91,
-  "details": { "phone_bbox": [375.0, 240.0, 405.0, 285.0], "phone_confidence": 0.84 },
-  "source": { "id": "lab_cam01.mp4", "type": "video_file" }
+  "video_duration_sec": 30,
+  "events": [{"rule_id": "R2", "start_sec": 5.0, "end_sec": 10.0}]
 }
 ```
 
-Ý nghĩa các trường mở rộng:
-- `severity`: lấy từ `rules.yaml` (R2 = `high`) để Dashboard tô màu/sắp xếp.
-- `frame_id`, `violation_start_sec`: tua đúng đoạn minh chứng cho Event Manager.
-- `zone_type`, `frame_size`: Dashboard tự vẽ lại bbox/zone theo tỉ lệ.
-- `details` theo rule: R1 `{best_ioa, person_height_px}`; R2 `{foot_point_px, foot_point_norm}`; R3 `{phone_bbox, phone_confidence}`.
-- `evidence` luôn `null` ở Rule Engine; **Event Manager** điền sau khi lưu ảnh/clip.
-- `timestamp` giữ định dạng giờ địa phương không múi giờ như contract gốc (nếu sau này cần múi giờ thì đổi cùng Hậu).
+Lưu thành `data/test_ground_truth/zone_test.json`, sửa theo nhãn thực tế và chạy sau khi có lượt demo tương ứng:
 
-Schema đầy đủ: `events/event_schema.json` (`additionalProperties` mở, nên thêm trường sau này không làm vỡ validate). Mọi event ghi ra `events.jsonl`.
-
-### 6. Cách xác định và vẽ zone
-
-**Nguyên tắc**
-1. **Camera cố định.** Zone gắn với khung hình; nếu camera bị xoay/dời thì phải vẽ lại.
-2. **Lưu toạ độ chuẩn hoá `[0,1]`** (`x/W`, `y/H`) → dùng được cho mọi độ phân giải. Vẽ trên đúng góc nhìn/crop mà detector nhìn thấy (không letterbox/crop khác).
-3. **Vẽ theo mặt sàn, không theo vật thể.** R1/R3 và R2 đều dựa vào *điểm chân*, nên polygon phải phủ phần **sàn** nơi người đứng, không phủ cả thân người hay tủ/bàn.
-4. **`general`**: phủ toàn bộ sàn khu thí nghiệm, bỏ cửa ra vào/hành lang (tránh báo "không áo blouse" khi người vừa bước vào).
-5. **`restricted`**: vẽ phần sàn phía trước khu vực cấm, **nới ra ~0.5 m** để chân chạm vào là bắt được; có thể chồng lên `general`.
-6. Polygon lồi, 4–8 đỉnh là đủ; đỉnh đi theo 1 chiều (cùng/ngược kim đồng hồ), không tự cắt nhau.
-7. Chọn frame **không có người che** (`--frame-idx`) và nên có người đứng ở các mép zone để kiểm chứng.
-
-**Công cụ**: `scripts/draw_zones.py`
-
-```bash
-python scripts/draw_zones.py --video data/lab.mp4 --frame-idx 0 --out configs/zones.yaml --camera-id cam01
+```powershell
+python .\src\evaluation\evaluate.py --run .\runs\demo_all --gt .\data\test_ground_truth\zone_test.json --tolerance 2.0 --out .\reports\evaluation
 ```
 
-Chuột trái thêm đỉnh · chuột phải/`u` xoá đỉnh · `g` đóng thành zone `general` · `r` đóng thành zone `restricted` · `d` xoá zone cuối · `s` lưu · `q` thoát. `zone_id` tự đặt `general_1`, `restricted_1`… → **mở YAML đổi `zone_id`/`name` thành tên có nghĩa** vì `zone_id` xuất hiện trong event và Dashboard. Chạy lại lệnh sẽ nạp zone cũ để chỉnh tiếp.
+Kết quả: `metrics.json`, `metrics.csv`, `metrics.md`. Precision/Recall dựa trên ghép cảnh báo và ground truth; nhãn review TP/FP chỉ tính Precision trên cảnh báo được review nếu không có ground truth. Không suy diễn độ chính xác hoặc FPS từ số test pass.
 
-Định dạng `configs/zones.yaml` (giữ đúng file hiện có: `zone_id`, `name`, `type`, `polygon`):
+## 8. Xử lý lỗi thường gặp
 
-```yaml
-zones:
-  - zone_id: "lab_main_area"
-    name: "Khu vực thí nghiệm chung"
-    type: "general"
-    polygon: [[0.05, 0.10], [0.95, 0.10], [0.95, 0.95], [0.05, 0.95]]
-  - zone_id: "restricted_chemical_zone"
-    name: "Khu vực tủ hóa chất hạn chế"
-    type: "restricted"
-    polygon: [[0.65, 0.20], [0.92, 0.20], [0.92, 0.75], [0.65, 0.75]]
-```
-
-Hai zone mẫu hiện là hình chữ nhật đặt tạm: phải vẽ lại trên khung hình camera thật.
-
-### 7. Hướng dẫn test tracker trên video
-
-**Cài đặt:** `pip install -r requirements_tracking.txt`
-
-**Bước 1 – Unit test logic (không cần video/GPU):**
-```bash
-PYTHONPATH=src pytest tests -q
-```
-Bao phủ hình học, FSM (confirm/grace/cooldown), R1/R2/R3, ID-switch dedup, schema.
-
-**Bước 2 – Chạy pipeline trên video:**
-```bash
-python scripts/test_tracker.py --video data/lab.mp4 --weights models/best.pt \
-       --zones configs/zones.yaml --rules configs/rules.yaml --out runs/test01 --show
-```
-Đầu ra trong `runs/test01/`: `annotated.mp4` (overlay), `events.jsonl`, `tracks.csv`, `summary.json`.
-
-Cách đọc overlay: khung trắng = bình thường, **vàng** = đang `PENDING` (hiện `R1 1.4/2.5s`), **đỏ** = đã cảnh báo; chấm vàng = điểm chân (R2); khung tím mỏng = ROI thân trên (R3); khung xanh dương/tím = `lab_coat`/`cell_phone`.
-
-**Bước 3 – Tinh chỉnh không cần chạy lại detector:** lưu detection ra `dets.jsonl` (đúng contract §4.1, mỗi dòng `{"frame_id":..,"detections":[...]}`), rồi chạy `--dets-json dets.jsonl` thay cho `--weights` để thử ngưỡng rule trong vài giây.
-
-**Bộ video test tối thiểu (mỗi clip 20–60 s):**
-
-| Clip | Kiểm tra |
+| Lỗi | Cách xử lý |
 |---|---|
-| 1 người đi bộ, mặc áo | Giữ 1 ID; không có event nào (đo false positive R1) |
-| 1 người không mặc áo | R1 bắn đúng 1 lần sau ~2.5s, lặp lại sau cooldown |
-| 2 người đi ngang, che nhau | ID có bị đổi không (ID switch) |
-| Người đi qua ranh giới zone restricted | R2 bắn khi chân vào; đi lướt <1.5s thì không bắn |
-| Cầm/nghe điện thoại; điện thoại đặt trên bàn | R3 bắn ở case cầm, không bắn ở case để bàn |
-| Người ra khỏi khung rồi quay lại | ID mới là bình thường; kiểm tra không báo trùng |
+| `No module named 'trackers'` / `cv2` | Kiểm tra Python bằng `python -c "import sys; print(sys.executable)"`; kích hoạt đúng `.venv` rồi `python -m pip install -r requirements.txt`. |
+| `No matching distribution found ... +cpu` | Dùng requirements mới, không khóa hậu tố CPU. Cài cặp torch/torchvision bằng kho CPU chính thức trước. |
+| Không tìm thấy model áo / sai lớp model | Chép đúng checkpoint `lab_coat`, chọn đường dẫn ở cấu hình nâng cao; không dùng `best.pt` hand pose. |
+| Không tải được `yolo11n.pt` | Kiểm tra Internet hoặc chép weights COCO chính thức vào gốc dự án. |
+| Camera không mở | Thử index khác, quyền camera Windows, đóng ứng dụng dùng camera. |
+| R2 không phát cảnh báo | Vẽ vùng `restricted`, chọn profile bật R2, kiểm tra điểm neo và thời gian xác nhận. |
+| CUDA không khả dụng | Chọn CPU hoặc cài PyTorch CUDA theo trang chính thức và kiểm tra driver. |
+| Dashboard không vào được | Giữ server chạy, truy cập đúng port, Ctrl+F5. Nếu port bận, dùng `--port 8001` và truy cập cổng tương ứng. |
+| Clip không phát trên browser | Kiểm tra codec, dùng VLC hoặc cài FFmpeg tùy chọn; xem `pipeline.log` và trạng thái clip. |
 
-**Chỉ số đánh giá**
-- *Tracker:* số ID duy nhất so với số người thực; `short_tracks_lt_1s` (track vụn) trong `summary.json`; đếm ID switch thủ công khi xem `annotated.mp4` (hoặc dùng `tracks.csv` + nhãn tay với `py-motmetrics` để ra IDF1/ID-switch).
-- *Rule:* tự gán nhãn các đoạn vi phạm thật (bắt đầu–kết thúc) rồi so với `events.jsonl` với dung sai ±2 s → Precision/Recall cho từng R1–R3.
+## 9. Giới hạn và lưu ý
 
-**Chỉnh tham số theo triệu chứng**
+- Kết quả phụ thuộc góc quay, ánh sáng, che khuất, chất lượng model, tốc độ xử lý và ngưỡng trong YAML. Cảnh báo là hỗ trợ giám sát, không thay thế người phụ trách an toàn.
+- Dashboard chỉ dành cho máy cục bộ, mặc định bind `127.0.0.1`, chưa có xác thực. Không mở server ra mạng công cộng; bảo vệ hình ảnh người thật và dữ liệu minh chứng.
+- Bản wrap-up bỏ các thư mục patch QA cũ trùng mã nguồn khỏi ZIP, giữ các báo cáo và ghi chú kỹ thuật trước đây trong `reports/technical_notes/`. README này là hướng dẫn cài đặt chính. Không đưa `.venv`, cache hay dữ liệu phát sinh trong `runs/` vào Git; lưu riêng checkpoint training/video cần thiết theo quy định của nhóm.
 
-| Triệu chứng | Chỉnh |
-|---|---|
-| Người cùng 1 người bị đổi ID nhiều | tăng `lost_buffer_sec`, giảm `high_conf_threshold`, kiểm tra detector có đứt person |
-| Nhiều ID rác ngắn | tăng `min_consecutive_frames`, `activation_threshold` |
-| R1 báo nhầm người đang mặc áo | giảm `min_ioa_threshold`, tăng `coat_hold_sec`/`min_duration_sec`, hạ `coat_conf_min` |
-| R2 bắn khi mới đi sát vùng cấm | nới zone ít hơn, tăng `min_duration_sec` |
-| R3 bắn khi điện thoại trên bàn | giảm `upper_body_ratio` (0.55), tăng `phone_conf_min` |
-| R3 bỏ sót khi điện thoại bị tay che | giảm `phone_conf_min`, tăng `grace_period_sec` |
-| Event lặp quá dày | tăng `cooldown_sec` |
+## 10. Tài liệu thư viện
 
-### 8. Hạn chế đã biết
-- Che khuất kéo dài làm mất áo/ID có thể gây R1 giả; giảm bằng `coat_hold_sec`, `min_duration_sec` hoặc detector tốt hơn cho `lab_coat`.
-- R3 chỉ dựa vị trí 2D của điện thoại; chưa phân biệt "đang cầm" và "đặt trên bàn phía trước người" khi bàn nằm trong ROI. Hướng mở rộng: thêm zone `ignore` cho mặt bàn hoặc dùng pose (cổ tay).
-- Zone dựa vào camera cố định; camera di động cần homography/vẽ lại.
-
-## C. Integration / Dashboard
-
-Phần việc của TV3 theo kế hoạch: pipeline đọc video/webcam, tích hợp module, dashboard, lưu ảnh/clip sự kiện **bất đồng bộ**, log, đánh giá end-to-end.
-
-### 1. Cài đặt vào repo
-
-Chép các thư mục này vào thư mục gốc dự án `DIP-BIG-ASSIGNMENT-main`:
-
-```
-src/pipeline/     runner.py, event_manager.py, tracker_adapter.py, overlay.py, metrics.py, eventlog.py
-src/dashboard/    server.py, stats.py, static/index.html
-src/evaluation/   evaluate.py
-tests/test_tv3.py
-scripts/run_pipeline.ps1, scripts/run_dashboard.ps1
-data/test_ground_truth/ground_truth_TEMPLATE.json
-```
-
-**Không cần cài thêm thư viện**: chỉ dùng `opencv-python`, `numpy`, `pyyaml` và các gói sẵn có của dự án. Dashboard dùng thư viện chuẩn Python.
-
-Các script tự thêm `src/` và thư mục gốc vào `sys.path`, nên `tracking_rules` và `perception` phải nằm ở `src/` hoặc ở thư mục gốc.
-
-### 2. Chạy
-
-Terminal 1 (đã kích hoạt `.venv`, đứng ở thư mục gốc):
-
-```powershell
-.\scripts\run_pipeline.ps1 -Rules .\configs\rules.yaml -Out .\runs\demo_all -Show
-# hoặc đầy đủ tham số:
-python .\src\pipeline\runner.py --source .\data\zone_test.mp4 --weights .\yolo11n.pt `
-  --lab-coat-weights $coat --zones .\configs\zones.yaml --rules .\configs\rules.yaml `
-  --out .\runs\demo_all --imgsz 512 --device cpu --coco-conf 0.25 --coat-conf 0.25
-# webcam:
-python .\src\pipeline\runner.py --source 0 --out .\runs\webcam ...
-```
-
-Terminal 2:
-
-```powershell
-.\scripts\run_dashboard.ps1          # mở http://127.0.0.1:8000
-```
-
-Dashboard cập nhật mỗi 1,5 giây: khung hình trực tiếp, FPS/độ trễ, thẻ KPI theo rule, biểu đồ cảnh báo theo thời gian, danh sách cảnh báo (lọc/tìm kiếm), cửa sổ chi tiết có **ảnh + clip minh chứng**, gán nhãn **Đúng (TP) / Cảnh báo giả (FP)**, xuất CSV. Dashboard cũng đọc được `events.jsonl` của `test_tracker.py` (các thư mục `runs\r1_validation_v3`… sẽ hiện trong ô "Lượt chạy"; các lượt này không có ảnh/clip).
-
-Tùy chọn pipeline hữu ích: `--max-frames`, `--frame-stride 2` (xử lý mỗi 2 khung để tăng FPS trên CPU), `--realtime` (phát video đúng tốc độ gốc để demo), `--clip-pre/--clip-post` (mặc định 3 s / 2 s), `--no-save-video`.
-
-Thư mục một lượt chạy gồm: `events.jsonl`, `status.json`, `pipeline_summary.json`, `live.jpg`, `pipeline_annotated.mp4`, `evidence/EVT_…_R#.jpg|mp4`, `reviews.json` (khi đã gán nhãn).
-
-### 3. Đánh giá (Mốc C)
-
-1. Xem video, ghi các khoảng vi phạm thật vào `data/test_ground_truth/<video>.json` (theo mẫu). Thống nhất cả nhóm cách đếm trước khi tính.
-2. Chạy:
-
-```powershell
-python .\src\evaluation\evaluate.py --run demo=.\runs\demo_all --gt .\data\test_ground_truth\zone_test.json --tolerance 2.0 --out .\reports
-```
-
-3. So sánh **trước/sau temporal filter**: chạy pipeline thêm một lần với bản sao file rules đặt `min_duration_sec: 0`, `grace_period_sec: 0`, `cooldown_sec: 0` (xuất ra thư mục `--out` khác), rồi:
-
-```powershell
-python .\src\evaluation\evaluate.py --run no_filter=.\runs\r2_nofilter --run with_filter=.\runs\r2_filter --gt ... --out .\reports
-```
-
-4. So sánh **baseline vs fine-tuned**: chạy pipeline với `--lab-coat-weights` khác nhau, mỗi lần một `--out`, rồi truyền nhiều `--run`.
-
-Quy ước ghép: cảnh báo phủ khoảng `[violation_start_sec, video_time_sec]`; khớp ground truth cùng rule khi hai khoảng giao nhau sau khi nới ±`--tolerance` giây; ghép 1–1, cảnh báo đầu tiên là TP, các cảnh báo trùng cho cùng một vi phạm tính là FP. **Cảnh báo giả/giờ** = FP / số giờ video; thời lượng lấy từ `--duration-sec`, file ground truth hoặc `pipeline_summary.json`, nếu không có thì để trống (không đoán). Không có ground truth thì dùng nhãn TP/FP từ dashboard để tính Precision (Recall cần ground truth).
-
-### 4. Kiểm thử
-
-```powershell
-python -m unittest discover -s tests -v
-```
-
-18 test: log sự kiện, evidence bất đồng bộ (không chặn pipeline), pipeline end-to-end với detector giả, server (Range, chặn path traversal, review), thống kê, ghép sự kiện/metric.
-
-### 5. Điểm cần kiểm tra / giới hạn (đọc trước khi demo)
-
-- **Tracker chưa được kiểm thử với bản thật.** `tracker.py` (TV2) không có trong file được cung cấp nên `tracker_adapter.py` dò chữ ký `PersonTracker` bằng `inspect` (tên tham số như `frame_id`, `frame`, `t`, `fps`…). Test dùng tracker giả. Nếu lỗi khi chạy, chỉ sửa `PersonTrackerAdapter.update` trong file đó. Tùy chọn `--tracker simple` là tracker IoU dự phòng, **không phải ByteTrack**, chỉ để chạy thử.
-- **Pipeline này không thay `scripts/test_tracker.py`**; chưa so sánh được kết quả hai đường chạy trên video thật vì không có video/weights trong môi trường phát triển. Hãy chạy một video và đối chiếu số sự kiện R1/R2/R3 với lượt chạy `test_tracker.py` hiện có.
-- **Chưa chạy với YOLO thật, webcam thật hay màn hình thật**: kiểm thử chỉ dùng detector giả, và giao diện web mới kiểm tra cú pháp JS cùng các API, chưa mở bằng trình duyệt. Hãy mở dashboard một lần và xem trực quan.
-- **Codec clip**: ghi thử `avc1`/`H264` rồi `mp4v`; nếu rơi xuống `mp4v` và máy có `ffmpeg` trong PATH thì tự chuyển H.264. Nếu không, trình duyệt có thể không phát clip (dashboard báo rõ, file vẫn mở được bằng trình phát video). Có thể xuất hiện log lỗi OpenCV/FFmpeg khi thử codec, đây là bình thường.
-- **Độ trễ** (`details.pipeline_latency_ms`) là từ lúc giải mã khung đến lúc cảnh báo được ghi, không gồm độ trễ camera/driver. Nó được đặt trong `details` vì chưa thấy `events/event_schema.json`; nếu schema cho phép, chuyển sang trường riêng. Cảnh báo chỉ phát sau `min_duration_sec` của rule, nên độ trễ đến khi hiện trên dashboard = thời gian xác nhận + độ trễ xử lý + tối đa 1,5 s polling.
-- Nhãn trên video chỉ dùng ASCII (giới hạn của `cv2.putText`).
-- Dashboard **không có xác thực**, mặc định chỉ mở ở `127.0.0.1`; không đưa ra mạng khi clip có hình người thật.
-- Mất frame/mất hàng đợi: nếu hàng đợi ghi clip đầy (8 clip), clip bị bỏ và ghi `DROPPED` thay vì làm chậm pipeline; ảnh snapshot và log vẫn được lưu.
+- Ultralytics YOLO: <https://docs.ultralytics.com/>
+- Roboflow Trackers: <https://pypi.org/project/trackers/2.7.0/>
+- Supervision: <https://pypi.org/project/supervision/0.32.0/>
+- PyTorch: <https://pytorch.org/get-started/locally/>
+- OpenCV: <https://docs.opencv.org/>

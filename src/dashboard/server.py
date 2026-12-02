@@ -18,6 +18,7 @@ import mimetypes
 import re
 import sys
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
@@ -27,6 +28,7 @@ _SRC = Path(__file__).resolve().parents[1]
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from dashboard.demo import DemoManager, VIDEO_SUFFIXES
 from dashboard.stats import compute_stats  # noqa: E402
 from pipeline.eventlog import (EVENTS_FILE, LIVE_FILE, STATUS_FILE, SUMMARY_FILE,  # noqa: E402
                                load_reviews, read_events, read_json, save_review)
@@ -40,6 +42,7 @@ class DashboardApp:
     def __init__(self, runs_dir: str, default_run: Optional[str] = None):
         self.runs_dir = Path(runs_dir).resolve()
         self.default_run = default_run
+        self.demo = DemoManager(self.runs_dir)
         self._cache = {}
         self._lock = threading.Lock()
 
@@ -189,6 +192,10 @@ def make_handler(app: DashboardApp):
 
             if path in ("/", "/index.html"):
                 return self._send_file(STATIC_DIR / "index.html")
+            if path == "/api/demo/options":
+                return self._json(app.demo.options())
+            if path == "/api/demo/state":
+                return self._json(app.demo.state())
             if path == "/api/runs":
                 return self._json({"runs": app.list_runs(), "default": app.default_run})
             if path == "/api/state":
@@ -255,6 +262,8 @@ def make_handler(app: DashboardApp):
         # -------------------------------------------------------- POST
         def do_POST(self):
             url = urlparse(self.path)
+            if url.path.startswith("/api/demo/"):
+                return self._demo_post(url.path)
             if url.path != "/api/review":
                 return self._error(404, "not found")
             # Requiring JSON forces a CORS preflight, so other websites can't POST here.
@@ -281,6 +290,56 @@ def make_handler(app: DashboardApp):
                 return self._error(500, str(exc))
             return self._json({"ok": True})
 
+        def _demo_post(self, path):
+            # Local-only control; reject cross-origin browser requests and DNS rebinding.
+            host = self.headers.get("Host", "")
+            origin = self.headers.get("Origin")
+            if self.client_address[0] not in ("127.0.0.1", "::1") or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", host) or (origin and origin != "http://" + host):
+                return self._error(403, "Demo control is local only")
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                ctype = self.headers.get("Content-Type", "").split(";")[0].strip()
+                if path == "/api/demo/upload":
+                    if ctype != "application/octet-stream":
+                        return self._error(415, "Expected binary video")
+                    name = unquote(self.headers.get("X-Filename", ""))
+                    suffix = Path(name).suffix.lower()
+                    if suffix not in VIDEO_SUFFIXES or not 0 < n <= 1024**3:
+                        return self._error(400, "Video không hợp lệ hoặc vượt 1 GB")
+                    app.demo.uploads.mkdir(parents=True, exist_ok=True)
+                    dest = app.demo.uploads / (uuid.uuid4().hex + suffix)
+                    try:
+                        with dest.open("wb") as out:
+                            while n:
+                                b = self.rfile.read(min(n, 1024*1024))
+                                if not b: raise ValueError("Upload bị gián đoạn")
+                                out.write(b); n -= len(b)
+                    except Exception:
+                        dest.unlink(missing_ok=True)
+                        raise
+                    return self._json({"video": str(dest)})
+                if ctype != "application/json" or not 0 < n <= (200000 if path == "/api/demo/zones/save" else 10000):
+                    return self._error(400, "Expected JSON")
+                data = json.loads(self.rfile.read(n))
+                if not isinstance(data, dict): raise ValueError("Expected JSON object")
+                if path == "/api/demo/preview":
+                    return self._json(app.demo.preview(data))
+                if path == "/api/demo/zones/read":
+                    return self._json(app.demo.read_zones(data))
+                if path == "/api/demo/zones/save":
+                    return self._json(app.demo.save_zones(data), 201)
+                if path == "/api/demo/start":
+                    return self._json(app.demo.start(data), 201)
+                if path == "/api/demo/stop":
+                    return self._json(app.demo.stop())
+                return self._error(404, "not found")
+            except (ValueError, TypeError, KeyError) as exc:
+                return self._error(400, str(exc))
+            except RuntimeError as exc:
+                return self._error(409, str(exc))
+            except Exception as exc:
+                return self._error(500, str(exc))
+
     return Handler
 
 
@@ -289,6 +348,7 @@ def serve(runs_dir: str, host: str = "127.0.0.1", port: int = 8000,
     app = DashboardApp(runs_dir, default_run)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     httpd.daemon_threads = True
+    httpd.demo = app.demo
     return httpd
 
 
@@ -309,6 +369,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        httpd.demo.close()
         httpd.server_close()
     return 0
 

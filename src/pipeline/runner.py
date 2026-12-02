@@ -50,15 +50,19 @@ class FrameSource:
         if self.is_live:
             backend = cv2.CAP_DSHOW if sys.platform.startswith("win") else cv2.CAP_ANY
             self.cap = cv2.VideoCapture(int(source), backend)
+            if not self.cap.isOpened() and backend != cv2.CAP_ANY:
+                self.cap.release()
+                self.cap = cv2.VideoCapture(int(source), cv2.CAP_ANY)
         else:
             if not Path(source).exists():
                 raise FileNotFoundError(f"video not found: {source}")
             self.cap = cv2.VideoCapture(str(source))
         if not self.cap.isOpened():
+            self.cap.release()
             raise RuntimeError(f"cannot open source: {source}")
         fps = float(self.cap.get(cv2.CAP_PROP_FPS) or 0.0)
         self.fps = fps if 1.0 <= fps <= 240.0 else 25.0
-        total = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        total = 0 if self.is_live else int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         self.total_frames = total if (total > 0 and not self.is_live) else 0
         self._idx = 0
         self._t0 = time.perf_counter()
@@ -83,7 +87,7 @@ class SafetyPipeline:
                  out_dir: str, zones, pose_estimator=None, pose_min_iou: float = 0.30,
                  show: bool = False, frame_stride: int = 1, realtime: bool = False,
                  live_every_sec: float = 0.25, status_every_sec: float = 0.5,
-                 live_width: int = 720, save_video: bool = True):
+                 live_width: int = 720, save_video: bool = True, stop_file=None):
         self.source, self.detector, self.tracker, self.engine = source, detector, tracker, engine
         self.evidence, self.out_dir, self.zones = evidence, Path(out_dir), zones
         self.pose_estimator, self.pose_min_iou = pose_estimator, pose_min_iou
@@ -95,6 +99,7 @@ class SafetyPipeline:
         self.by_rule = {"R1": 0, "R2": 0, "R3": 0}
         self._recent: list = []
         self._stop = False
+        self.stop_file = Path(stop_file) if stop_file else None
         self.started_at = datetime.now()
 
     def stop(self, *_):
@@ -108,13 +113,16 @@ class SafetyPipeline:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         writer = None
         processed, last_t, last_live, last_status = 0, 0.0, 0.0, 0.0
+        last_idx, annotated = 0, None
         wall0 = time.perf_counter()
         state, error = "running", None
         self._write_status(state, 0, 0.0, src, processed)
         try:
-            while not self._stop:
+            while not self._stop and not (self.stop_file and self.stop_file.exists()):
                 ok, frame, t, idx = src.read()
                 if not ok:
+                    if src.is_live and not self._stop and not (self.stop_file and self.stop_file.exists()):
+                        raise RuntimeError("Camera stopped delivering frames")
                     break
                 if max_frames and processed >= max_frames:
                     break
@@ -168,6 +176,7 @@ class SafetyPipeline:
 
                 processed += 1
                 last_t = t
+                last_idx = idx
                 m = self.metrics
                 m.record("detect", t1 - t0)
                 m.record("track", t2 - t1)
@@ -196,7 +205,9 @@ class SafetyPipeline:
             raise
         finally:
             if state != "error":
-                state = "finished"
+                state = "stopped" if self._stop or (self.stop_file and self.stop_file.exists()) else "finished"
+            if annotated is not None:
+                self._write_live(annotated)
             if writer is not None:
                 writer.release()
             if self.show:
@@ -205,7 +216,7 @@ class SafetyPipeline:
             self.evidence.close()
             summary = self._summary(src, processed, last_t, error)
             write_json_atomic(self.out_dir / SUMMARY_FILE, summary)
-            self._write_status(state, max(0, processed - 1), last_t, src, processed, error=error)
+            self._write_status(state, last_idx, last_t, src, processed, error=error)
         return summary
 
     # ------------------------------------------------------------- outputs
@@ -233,7 +244,7 @@ class SafetyPipeline:
             "updated_at": datetime.now().isoformat(timespec="seconds"),
             "frame_id": frame_idx, "processed_frames": processed,
             "total_frames": total or None,
-            "progress": round(frame_idx / total, 4) if total else None,
+            "progress": round(min(1.0, (frame_idx + 1) / total), 4) if total and processed else (0.0 if total else None),
             "video_time_sec": round(t, 2), "source_fps": round(src.fps, 2),
             "fps": round(m.fps_recent, 2), "fps_avg": round(m.fps_avg, 2),
             "latency": m.summary(), "events_total": self.events_total,
@@ -278,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-frames", type=int, default=0, help="0 = whole video")
     p.add_argument("--frame-stride", type=int, default=1, help="process every Nth frame")
     p.add_argument("--realtime", action="store_true", help="play a video file at its native speed")
+    p.add_argument("--stop-file", default=None, help="request graceful stop when this file exists")
     p.add_argument("--show", action="store_true", help="OpenCV preview window (Q to quit)")
     p.add_argument("--no-save-video", action="store_true", help="skip pipeline_annotated.mp4")
     p.add_argument("--clip-pre", type=float, default=3.0, help="seconds before the event")
@@ -294,6 +306,8 @@ def main(argv=None) -> int:
 
     cfg = load_rules_config(args.rules)
     zones = load_zones(args.zones)
+    if cfg["rules"]["R1"].get("enabled", True) and not args.lab_coat_weights:
+        raise ValueError("R1 requires --lab-coat-weights pointing to a trained lab_coat detection model.")
     source = FrameSource(args.source)
     out_dir = Path(args.out or Path("runs") / f"run_{datetime.now():%Y%m%d_%H%M%S}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -312,7 +326,8 @@ def main(argv=None) -> int:
                                buffer_fps=args.clip_fps, max_width=args.clip_width)
     pipe = SafetyPipeline(source, detector, tracker, engine, evidence, str(out_dir), zones,
                           pose_estimator=pose, show=args.show, frame_stride=args.frame_stride,
-                          realtime=args.realtime, save_video=not args.no_save_video)
+                          realtime=args.realtime, save_video=not args.no_save_video, stop_file=args.stop_file,
+                          live_every_sec=0.12)
     signal.signal(signal.SIGINT, pipe.stop)
     print(f"[pipeline] run folder: {out_dir.resolve()}")
     summary = pipe.run(args.max_frames)

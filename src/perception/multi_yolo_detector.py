@@ -82,14 +82,13 @@ class MultiYoloDetector:
             coat_names = names_to_dict(self.lab_coat_model.names)
             coat_ids = [i for i, n in coat_names.items()
                         if normalize_class_name(n) in {"lab_coat", "labcoat"}]
-            if len(coat_names) == 1:
-                # A single-class model has only class 0 (or its sole declared ID).
-                self.lab_coat_class_id = next(iter(coat_names))
-            elif len(coat_ids) == 1:
+            if getattr(self.lab_coat_model, "task", "detect") != "detect":
+                raise ValueError("Lab-coat weights must be an object detection model, not a pose model.")
+            if len(coat_ids) == 1:
                 self.lab_coat_class_id = coat_ids[0]
             else:
                 raise ValueError(
-                    "Custom coat model must have exactly one class or one class named lab_coat; "
+                    "Custom coat model must contain exactly one class named lab_coat or labcoat; "
                     f"got {coat_names}"
                 )
 

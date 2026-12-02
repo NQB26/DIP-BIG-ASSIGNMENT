@@ -1,0 +1,29 @@
+camera_id: dashboard
+reference_frame:
+  width: 1280
+  height: 720
+zones:
+- zone_id: restricted_1
+  name: restricted_1
+  type: restricted
+  polygon:
+  - - 0.581122
+    - 0.786168
+  - - 0.642347
+    - 0.973016
+  - - 0.946429
+    - 0.927664
+  - - 0.861735
+    - 0.760771
+- zone_id: main_lab
+  name: main_lab
+  type: general
+  polygon:
+  - - 0.614796
+    - 0.987528
+  - - 0.021939
+    - 0.969388
+  - - 0.280102
+    - 0.630159
+  - - 0.537245
+    - 0.651927

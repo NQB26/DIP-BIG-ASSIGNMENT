@@ -125,3 +125,27 @@ def test_invalid_bbox_is_rejected():
         assert "zero/negative-area" in str(exc)
     else:
         raise AssertionError("Expected invalid bbox to raise ValueError")
+
+
+def test_wrong_single_class_coat_is_rejected(monkeypatch):
+    install_fakes(monkeypatch)
+    class WrongModel(FakeModel):
+        def __init__(self, weights):
+            super().__init__(weights)
+            if self.is_coat:
+                self.names = {0: "hand"}
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=WrongModel))
+    import pytest
+    with pytest.raises(ValueError, match="lab_coat"):
+        mod.MultiYoloDetector("yolo11n.pt", "wrong_coat.pt")
+
+def test_pose_checkpoint_cannot_be_used_as_coat(monkeypatch):
+    install_fakes(monkeypatch)
+    class PoseModel(FakeModel):
+        def __init__(self, weights):
+            super().__init__(weights)
+            self.task = "pose" if self.is_coat else "detect"
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=PoseModel))
+    import pytest
+    with pytest.raises(ValueError, match="pose model"):
+        mod.MultiYoloDetector("yolo11n.pt", "pose_coat.pt")
