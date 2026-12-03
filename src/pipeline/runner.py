@@ -21,6 +21,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from pathlib import Path
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODELS_DIR = PROJECT_ROOT / "models"
 
 _SRC = Path(__file__).resolve().parents[1]
 for _p in (_SRC, _SRC.parent):  # make `pipeline`, `tracking_rules`, `perception` importable
@@ -280,11 +283,10 @@ class SafetyPipeline:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Lab-safety monitoring pipeline (TV3 integration)")
     p.add_argument("--source", required=True, help="video file path, or webcam index such as 0")
-    p.add_argument("--weights", default="yolo11n.pt", help="COCO model (person + cell phone)")
+    p.add_argument("--weights", default=str(MODELS_DIR / "yolo11n.pt"), help="COCO model (person + cell phone)")
     p.add_argument("--lab-coat-weights", default=None, help="custom lab-coat model")
-    p.add_argument("--pose-weights", default="yolo11n-pose.pt",
-                   help="used for pose assistance or R3 pose_hand")
-    p.add_argument("--pose-assist", action="store_true", help="fuse reliable person poses before ByteTrack")
+    p.add_argument("--pose-weights", default=str(MODELS_DIR / "yolo11n-pose.pt"),
+                   help="used only if R3.association_mode == pose_hand")
     p.add_argument("--zones", default="configs/zones.yaml")
     p.add_argument("--rules", default="configs/rules.yaml")
     p.add_argument("--out", default=None, help="run folder (default runs/run_YYYYmmdd_HHMMSS)")
