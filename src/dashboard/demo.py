@@ -129,8 +129,11 @@ class DemoManager:
             coat = None
             if enabled['R1'].get('enabled'):
                 coat = self._path(data.get('coat', self.options()['coat']), {'.pt'})
+            pose_assist = data.get('pose_assist', False)
+            if not isinstance(pose_assist, bool):
+                raise ValueError('Pose Assist phải là boolean.')
             pose = None
-            if enabled['R3'].get('enabled') and enabled['R3'].get('association_mode') == 'pose_hand':
+            if pose_assist or (enabled['R3'].get('enabled') and enabled['R3'].get('association_mode') == 'pose_hand'):
                 pose = self._path(data.get('pose', 'yolo11n-pose.pt'), {'.pt'})
             run = self.runs / f'demo_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}'
             run.mkdir(parents=True)
@@ -145,6 +148,7 @@ class DemoManager:
                    '--stop-file', str(run / 'stop.request')]
             if coat: cmd += ['--lab-coat-weights', str(coat)]
             if pose: cmd += ['--pose-weights', str(pose)]
+            if pose_assist: cmd += ['--pose-assist']
             if not data.get('save_video', mode == 'video'): cmd += ['--no-save-video']
             if mode == 'video' and data.get('realtime', True): cmd += ['--realtime']
             try:

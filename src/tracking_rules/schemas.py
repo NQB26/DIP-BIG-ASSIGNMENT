@@ -41,3 +41,4 @@ class PoseObservation:
     """
     bbox: BBox
     keypoints: Tuple[Tuple[float, float, float], ...]
+    confidence: float | None = None  # actual pose bbox confidence, if available

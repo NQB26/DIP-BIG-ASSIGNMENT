@@ -163,6 +163,7 @@ def main():
     ap.add_argument("--coco-conf", type=float, default=None, help="ngưỡng riêng cho person/cell_phone; mặc định dùng --det-conf")
     ap.add_argument("--coat-conf", type=float, default=None, help="ngưỡng riêng cho lab_coat; mặc định dùng --det-conf")
     ap.add_argument("--pose-weights", default=None, help="Optional YOLO11 pose checkpoint, e.g. yolo11n-pose.pt")
+    ap.add_argument("--pose-assist", action="store_true", help="fuse reliable person poses before ByteTrack")
     ap.add_argument("--pose-conf", type=float, default=0.25)
     ap.add_argument("--pose-match-iou", type=float, default=0.30)
     ap.add_argument("--imgsz", type=int, default=640)
@@ -177,6 +178,8 @@ def main():
     cfg = load_rules_config(a.rules)
     zones = load_zones(a.zones)
     r3_cfg = cfg["rules"]["R3"]
+    if a.pose_assist and not a.pose_weights:
+        a.pose_weights = "yolo11n-pose.pt"
     if r3_cfg.get("enabled", True) and r3_cfg.get("association_mode", "upper_body_roi") == "pose_hand" and not a.pose_weights:
         ap.error("R3 is configured for pose_hand; provide --pose-weights yolo11n-pose.pt")
     pose_estimator = (PoseEstimator(a.pose_weights, conf=a.pose_conf, imgsz=a.imgsz, device=a.device)
@@ -201,6 +204,11 @@ def main():
                             activation_threshold=tk["activation_threshold"],
                             high_conf_threshold=tk["high_conf_threshold"],
                             min_consecutive_frames=tk["min_consecutive_frames"], min_iou=tk["min_iou"])
+    assist = None
+    if a.pose_assist:
+        from tracking_rules.pose_fusion import PoseAssist
+        assist = PoseAssist(min_box_conf=max(0.6, tk["activation_threshold"], tk["high_conf_threshold"],
+                                             cfg["common"]["person_conf_min"]))
     engine = RuleEngine(zones, cfg, source_id=os.path.basename(a.video))
     writer = cv2.VideoWriter(os.path.join(a.out, "annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), fps, (W, H))
     if not writer.isOpened():
@@ -233,11 +241,13 @@ def main():
         dets = detector(frame, fid)
         for detection in dets:
             n_detections[detection.class_name] += 1
+        pose_instances = pose_estimator(frame) if pose_estimator is not None else []
+        if assist is not None:
+            dets = assist.fuse(dets, pose_instances)
         tracks = tracker.update(dets)
         total_tracks += len(tracks)
         pose_by_track = {}
         if pose_estimator is not None:
-            pose_instances = pose_estimator(frame)
             pose_instances_total += len(pose_instances)
             pose_by_track = associate_pose_to_tracks(pose_instances, tracks, min_iou=a.pose_match_iou)
             pose_matches_total += len(pose_by_track)
@@ -278,6 +288,7 @@ def main():
         "median_track_life_sec": round(statistics.median(spans.values()), 2) if spans else 0,
         "short_tracks_lt_1s": sum(1 for s in spans.values() if s < 1.0),
         "events_by_rule": dict(n_events),
+        "pose_assist": {"enabled": assist is not None, **(assist.stats.as_dict() if assist else {})},
         "pose": {
             "enabled": pose_estimator is not None,
             "weights": a.pose_weights,

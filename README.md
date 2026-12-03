@@ -17,10 +17,12 @@ Các ngưỡng được cấu hình bằng YAML. R3 chỉ là dấu hiệu nghi 
 ```mermaid
 flowchart LR
     A[Video hoặc camera] --> B[YOLO Detection]
-    B --> C[ByteTrack]
-    B --> D[Rule Engine R1 R2 R3]
+    B --> M[Detection fusion - optional Pose Assist]
+    A --> P[YOLO Pose khi cần R3 hoặc Pose Assist]
+    P --> M
+    M --> C[ByteTrack]
+    M --> D[Rule Engine R1 R2 R3]
     C --> D
-    A --> P[YOLO Pose khi bật R3]
     P --> D
     Z[Zones và Rules YAML] --> D
     D --> F[FSM]
@@ -119,7 +121,7 @@ Nếu CUDA là `False`, chọn CPU. Không cần CUDA Toolkit chỉ để chạy
 |---|---|---|
 | `yolo11n.pt` | Chưa có; Ultralytics có thể tự tải khi chạy lần đầu | COCO person/cell phone; cần cho mọi chế độ |
 | `models/labcoat_best.pt` | Chưa có; chép checkpoint áo blouse đã train của nhóm | R1 hoặc All |
-| `yolo11n-pose.pt` | Có sẵn | R3 dùng pose |
+| `yolo11n-pose.pt` | Có sẵn | R3 và Pose Assist |
 | `best.pt` | Có sẵn nhưng metadata ghi task `pose`, lớp `hand` | Không dùng cho R1; giữ lại checkpoint cũ |
 | `data/zone_test.mp4` | Chưa có; đặt video của nhóm vào đây hoặc tải từ Dashboard | Ví dụ demo video |
 
@@ -215,6 +217,29 @@ python .\scripts\test_tracker.py --video .\data\zone_test.mp4 `
 
 Đây là công cụ kiểm thử độc lập, không phải Dashboard pipeline. Không dùng chung thư mục output cho các lần chạy khác nhau nếu cần so sánh kết quả.
 
+### 6.3. Pose Assist — hỗ trợ ByteTrack (tùy chọn)
+
+Bật ô **Pose Assist · hỗ trợ ByteTrack** trước khi chạy demo. Tính năng áp dụng cho mọi profile, kể cả chỉ tracking, không yêu cầu model áo blouse nếu R1 tắt. Có thể bỏ chọn để trở lại baseline. Khi R3 cần pose, model chỉ chạy một lần mỗi frame và kết quả được dùng chung.
+
+- Dùng `yolo11n-pose.pt` có sẵn, đọc bbox, confidence và 17 keypoint COCO. Không yêu cầu thêm thư viện.
+- Chỉ dùng pose có confidence bbox tối thiểu 0,60 (hoặc ngưỡng tracker/rule cao hơn) và ít nhất hai điểm thân trên tin cậy, gồm ít nhất một vai. Ngưỡng keypoint là 0,50. Không yêu cầu đầu gối/cổ chân.
+- Với box Detection khớp duy nhất (IoU ≥ 0,50), giữ nguyên hình học box; nếu score yếu hơn ngưỡng, dùng score bbox thực tế của pose. Nếu không có box Detection tương ứng và không chồng lấn đáng kể với người khác, bổ sung box pose cho ByteTrack. Trường hợp mơ hồ thì không thêm box.
+- Không gán lại ID thủ công, không dự đoán chân bị khuất, không thay đổi logic FSM/R1/R2/R3. Do R2 dùng bottom-center bbox, vùng bị che chân vẫn có thể làm sai lệch điểm kiểm tra.
+- `status.json`, `summary.json` và Dashboard hiển thị `added`, `confirmed`, `suppressed`: số lượt xử lý box theo frame, không phải số người duy nhất hoặc số ID switch.
+- Tốn thêm inference nếu profile trước đây không dùng pose. Với profile đã dùng pose cho R3, chỉ thêm chi phí fusion và không chạy model pose lần thứ hai. Không đảm bảo giữ ID khi người bị che hoàn toàn hoặc giao nhau; đây không phải ReID hay bộ so khớp skeleton theo thời gian.
+
+CLI: thêm `--pose-assist --pose-weights yolo11n-pose.pt` vào lệnh `runner.py` hoặc `test_tracker.py`.
+
+**So sánh A/B** (cùng video, model, kích thước ảnh, thiết bị, cấu hình vùng và tracker; chỉ thay chế độ fusion). Ví dụ PowerShell với profile chỉ tracking:
+
+```powershell
+$common = @('--video', '.\data\zone_test.mp4', '--weights', 'yolo11n.pt', '--pose-weights', 'yolo11n-pose.pt', '--zones', 'configs/zones.yaml', '--rules', 'configs/rules_fusion_smoke.yaml', '--imgsz', '512', '--device', 'cpu')
+python .\scripts\test_tracker.py @common --out runs/pose_baseline
+python .\scripts\test_tracker.py @common --out runs/pose_assist --pose-assist
+```
+
+So sánh `tracks.csv`, `summary.json` (unique_track_ids, median_track_life_sec, short_tracks_lt_1s, processing_fps). Để đo ID switch, IDF1, HOTA hoặc recall thật sự, cần ground truth có ID theo từng frame và ghép prediction với ground truth; số ID duy nhất không phải số ID switch. Hai lệnh trên cùng chạy pose để cô lập tác động của fusion; để đo chi phí chạy thêm pose trên profile tracking, bỏ `--pose-weights` khỏi baseline. Kiểm tra thêm `pytest -q tests/test_pose_fusion.py tests/test_dashboard_demo.py`.
+
 ## 7. Kiểm thử và đánh giá
 
 ### 7.1. Kiểm thử tự động
@@ -232,7 +257,7 @@ python -m pytest -v tests/test_dashboard_demo.py tests/test_dashboard_zones.py
 
 Các test bao gồm: chuẩn bị/kiểm tra dataset, detector fusion bằng đối tượng giả, hình học và pose association, FSM và R1/R2/R3, event schema, log và minh chứng, thống kê/đánh giá, API start-stop/upload, lấy khung hình video, kiểm tra polygon và lưu/nạp YAML. Có test chống dùng model sai lớp hoặc sai task cho R1.
 
-**Kết quả khi wrap-up:** `110 passed` trên Linux, Python 3.13.5, dùng các dependency có sẵn trong môi trường kiểm thử. Một số test dùng model/camera/tiến trình giả, không yêu cầu weights YOLO thật. Không đồng nghĩa đã kiểm thử thành công cài mới Python 3.12 trên Windows, inference YOLO/ByteTrack thật, GPU hay camera vật lý. Thử phân giải/cài toàn bộ requirements trong môi trường wrap-up không thành công do kho package không cung cấp phiên bản yêu cầu tại đây; các phiên bản core đã đối chiếu PyPI. Cần chạy các bước 3.4 và 7.2 trên máy demo trước khi nộp.
+**Kết quả sau cập nhật Pose Assist:** `123 passed` trên Linux, dùng các dependency có sẵn trong môi trường kiểm thử. Một số test dùng model/camera/tiến trình giả, không yêu cầu weights YOLO thật. Không đồng nghĩa đã kiểm thử thành công cài mới Python 3.12 trên Windows, inference YOLO/ByteTrack thật, GPU hay camera vật lý. Thử phân giải/cài toàn bộ requirements trong môi trường wrap-up không thành công do kho package không cung cấp phiên bản yêu cầu tại đây; các phiên bản core đã đối chiếu PyPI. Cần chạy các bước 3.4 và 7.2 trên máy demo trước khi nộp.
 
 ### 7.2. Checklist kiểm thử thực tế trước khi nộp
 

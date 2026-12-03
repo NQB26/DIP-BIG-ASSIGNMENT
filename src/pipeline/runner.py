@@ -90,10 +90,14 @@ class SafetyPipeline:
                  out_dir: str, zones, pose_estimator=None, pose_min_iou: float = 0.30,
                  show: bool = False, frame_stride: int = 1, realtime: bool = False,
                  live_every_sec: float = 0.25, status_every_sec: float = 0.5,
-                 live_width: int = 720, save_video: bool = True, stop_file=None):
+                 live_width: int = 720, save_video: bool = True, stop_file=None,
+                 pose_assist=None):
         self.source, self.detector, self.tracker, self.engine = source, detector, tracker, engine
         self.evidence, self.out_dir, self.zones = evidence, Path(out_dir), zones
         self.pose_estimator, self.pose_min_iou = pose_estimator, pose_min_iou
+        self.pose_assist = pose_assist
+        if pose_assist is not None and pose_estimator is None:
+            raise ValueError("Pose assist requires a pose estimator")
         self.show, self.stride, self.realtime = show, max(1, int(frame_stride)), realtime
         self.live_every, self.status_every = live_every_sec, status_every_sec
         self.live_width, self.save_video = live_width, save_video
@@ -142,12 +146,14 @@ class SafetyPipeline:
                 t0 = time.perf_counter()
                 detections = self.detector(frame, idx)
                 t1 = time.perf_counter()
+                # Inference is run once, even when both R3 and pose assistance need it.
+                poses = self.pose_estimator(frame) if self.pose_estimator is not None else []
+                t_pose = time.perf_counter()
+                if self.pose_assist is not None:
+                    detections = self.pose_assist.fuse(detections, poses)
                 tracks = self.tracker.update(detections, idx, t, frame, (W, H))
                 t2 = time.perf_counter()
-                pose_by_track = {}
-                if self.pose_estimator is not None:
-                    poses = self.pose_estimator(frame)
-                    pose_by_track = associate_pose_to_tracks(poses, tracks, self.pose_min_iou)
+                pose_by_track = associate_pose_to_tracks(poses, tracks, self.pose_min_iou)
                 t3 = time.perf_counter()
                 events = self.engine.update(idx, t, tracks, detections, (W, H), pose_by_track)
                 t4 = time.perf_counter()
@@ -182,8 +188,8 @@ class SafetyPipeline:
                 last_idx = idx
                 m = self.metrics
                 m.record("detect", t1 - t0)
-                m.record("track", t2 - t1)
-                m.record("pose", t3 - t2)
+                m.record("track", t2 - t_pose)
+                m.record("pose", (t_pose - t1) + (t3 - t2))
                 m.record("rules", t4 - t3)
                 m.record("draw", t5 - t4)
                 m.record("total", time.perf_counter() - t_frame)
@@ -252,6 +258,7 @@ class SafetyPipeline:
             "fps": round(m.fps_recent, 2), "fps_avg": round(m.fps_avg, 2),
             "latency": m.summary(), "events_total": self.events_total,
             "events_by_rule": self.by_rule, "evidence": dict(self.evidence.stats),
+            "pose_assist": {"enabled": self.pose_assist is not None, **(self.pose_assist.stats.as_dict() if self.pose_assist else {})},
         })
 
     def _summary(self, src, processed, last_t, error) -> dict:
@@ -265,6 +272,7 @@ class SafetyPipeline:
             "source_fps": round(src.fps, 2), "analyzed_duration_sec": round(span, 3),
             "fps_avg": round(m.fps_avg, 2), "latency": m.summary(),
             "events_total": self.events_total, "events_by_rule": self.by_rule,
+            "pose_assist": {"enabled": self.pose_assist is not None, **(self.pose_assist.stats.as_dict() if self.pose_assist else {})},
             "evidence": dict(self.evidence.stats), "error": error,
             "note": ("pipeline_latency_ms in each event = time from frame decode to alert "
                      "being logged; it excludes camera/driver capture delay."),
@@ -321,14 +329,20 @@ def main(argv=None) -> int:
     tracker = build_tracker(cfg["tracker"], source.fps / max(1, args.frame_stride), args.tracker)
     r3 = cfg["rules"]["R3"]
     pose = None
-    if r3.get("enabled", True) and r3.get("association_mode") == "pose_hand":
+    if args.pose_assist or (r3.get("enabled", True) and r3.get("association_mode") == "pose_hand"):
         pose = PoseEstimator(args.pose_weights, args.pose_conf, args.imgsz, args.device)
+    assist = None
+    if args.pose_assist:
+        from tracking_rules.pose_fusion import PoseAssist
+        assist = PoseAssist(min_box_conf=max(0.6, cfg["tracker"]["activation_threshold"],
+                                             cfg["tracker"]["high_conf_threshold"],
+                                             cfg["common"]["person_conf_min"]))
     engine = RuleEngine(zones, cfg, source_id=source.label,
                         source_type="webcam" if source.is_live else "video_file")
     evidence = EvidenceManager(str(out_dir), pre_sec=args.clip_pre, post_sec=args.clip_post,
                                buffer_fps=args.clip_fps, max_width=args.clip_width)
     pipe = SafetyPipeline(source, detector, tracker, engine, evidence, str(out_dir), zones,
-                          pose_estimator=pose, show=args.show, frame_stride=args.frame_stride,
+                          pose_estimator=pose, pose_assist=assist, show=args.show, frame_stride=args.frame_stride,
                           realtime=args.realtime, save_video=not args.no_save_video, stop_file=args.stop_file,
                           live_every_sec=0.12)
     signal.signal(signal.SIGINT, pipe.stop)
