@@ -22,10 +22,12 @@ class DemoTests(unittest.TestCase):
             (root / 'configs').mkdir()
             (root / 'src/pipeline').mkdir(parents=True)
             (root / 'configs/zones.yaml').write_text('zones: []')
+            (root / 'yolo11n-pose.pt').touch()
             (root / 'configs/rules_fusion_smoke.yaml').write_text('rules: {R1: {enabled: false}, R2: {enabled: false}, R3: {enabled: false}}')
             (root / 'src/pipeline/runner.py').write_text('''import sys,time,json
 from pathlib import Path
 out=Path(sys.argv[sys.argv.index('--out')+1]); stop=Path(sys.argv[sys.argv.index('--stop-file')+1]); p=out/'status.json'
+(out/'args.json').write_text(json.dumps(sys.argv))
 p.write_text(json.dumps({'state':'running'}))
 while not stop.exists(): time.sleep(.02)
 p.write_text(json.dumps({'state':'stopped'}))
@@ -53,7 +55,13 @@ p.write_text(json.dumps({'state':'stopped'}))
                         if not req('/api/demo/state')['active']: break
                         time.sleep(.03)
                     self.assertEqual(req('/api/demo/state')['state'],'stopped')
-                    start = post('/api/demo/start', {'mode':'camera','camera':1,'profile':'tracking'})
+                    start = post('/api/demo/start', {'mode':'camera','camera':1,'profile':'tracking','pose_assist':True})
+                    args_file = root/'runs'/start['run']/'args.json'
+                    for _ in range(100):
+                        if args_file.exists(): break
+                        time.sleep(.03)
+                    self.assertIn('--pose-assist', json.loads(args_file.read_text()))
+                    self.assertIn('--pose-weights', json.loads(args_file.read_text()))
                     self.assertTrue(req('/api/demo/state')['active'])
                     post('/api/demo/stop', {})
                     for _ in range(100):

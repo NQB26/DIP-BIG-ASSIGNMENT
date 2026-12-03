@@ -1,7 +1,7 @@
 """YOLO pose adapter for COCO-17 human keypoints.
 
 The model returns one pose instance per detected person. Track association is
-performed separately after ByteTrack updates, so pose IDs are never treated as
+performed separately from inference, so pose IDs are never treated as
 persistent tracking IDs.
 """
 from __future__ import annotations
@@ -54,6 +54,10 @@ class PoseEstimator:
         self.imgsz = int(imgsz)
         self.device = device
         self.model = YOLO(self.weights)
+        from .multi_yolo_detector import find_class_id
+        if getattr(self.model, "task", None) != "pose":
+            raise ValueError("Pose weights must be a human pose model.")
+        find_class_id(self.model.names, "person")
 
     def __call__(self, frame) -> List[PoseObservation]:
         kwargs = {
@@ -82,9 +86,12 @@ class PoseEstimator:
             box_xyxy = boxes.xyxy
             kp_data = keypoints_obj.data
 
+        scores = getattr(boxes, "conf", None)
+        if scores is not None and hasattr(scores, "cpu"):
+            scores = scores.cpu().numpy()
         observations: List[PoseObservation] = []
-        for bbox, kp in zip(box_xyxy, kp_data):
-            if len(bbox) != 4 or len(kp) < 17:
+        for i, (bbox, kp) in enumerate(zip(box_xyxy, kp_data)):
+            if len(bbox) != 4 or len(kp) != 17:
                 continue
             bbox_tuple = tuple(float(v) for v in bbox)
             if not all(math.isfinite(v) for v in bbox_tuple):
@@ -96,11 +103,14 @@ class PoseEstimator:
             for point in kp[:17]:
                 x = float(point[0])
                 y = float(point[1])
-                confidence = float(point[2]) if len(point) >= 3 else 1.0
+                confidence = float(point[2]) if len(point) >= 3 else 0.0
                 if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(confidence)):
                     confidence = 0.0
                     x, y = 0.0, 0.0
                 confidence = min(1.0, max(0.0, confidence))
                 clean.append((x, y, confidence))
-            observations.append(PoseObservation(bbox_tuple, tuple(clean)))
+            score = float(scores[i]) if scores is not None and i < len(scores) else None
+            if score is not None and (not math.isfinite(score) or not 0 <= score <= 1):
+                score = None
+            observations.append(PoseObservation(bbox_tuple, tuple(clean), score))
         return observations
